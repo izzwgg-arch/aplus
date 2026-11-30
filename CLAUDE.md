@@ -1735,6 +1735,13 @@ every save; and nginx compresses only `text/html` (`gzip_types` is commented
 out in `/etc/nginx/nginx.conf`), so JS bundles and API JSON cross the Atlantic
 uncompressed.
 
+Both deployed 2026-11-30 (`6eb61fe`; `client.routes.js` and
+`AppointmentsPage.jsx` matched the repo base on the server; backup
+`/root/aba-backup-20261130-213409-sort.tar.gz`; `aba-app` restarted once under
+the aba PM2 and holds `:4000`). Seen in passing, NOT investigated:
+`aba-app-error-0.log` holds ~354,000 `Reminder job failed … Cannot read
+properties of null (reading 'email')` lines, long predating this deploy.
+
 ## Git line endings on this machine (2026-09-17)
 
 The system gitconfig has `core.autocrlf=true` but `.git/config` sets it to
