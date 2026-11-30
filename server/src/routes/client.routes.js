@@ -19,6 +19,13 @@ const csvUpload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }
 });
 
+// Case-insensitive A–Z by name, id as the tie-break so paging is stable.
+function byClientName(a, b) {
+  const an = (a.fullName ?? "").trim().toLowerCase();
+  const bn = (b.fullName ?? "").trim().toLowerCase();
+  return an.localeCompare(bn, "en") || String(a.id).localeCompare(String(b.id));
+}
+
 function csvEscape(value) {
   const str = value == null ? "" : String(value);
   if (!/[",\n\r]/.test(str)) return str;
@@ -466,28 +473,36 @@ router.get("/", requirePermission("aplus.clients.view"), async (req, res) => {
       where.dob = new Date("2000-01-01T00:00:00.000Z");
     }
 
-    const [total, clients] = await prisma.$transaction([
-      prisma.client.count({ where }),
-      prisma.client.findMany({
-        where,
-        orderBy: { fullName: "asc" },
-        skip,
-        take: limit,
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          fullName: true,
-          dob: true,
-          phone: true,
-          phoneCell: true,
-          phoneSecondary: true,
-          email: true,
-          insurance: true,
-          status: true,
-        }
-      })
-    ]);
+    // Alphabetical order is decided HERE, not by the database. The database
+    // collation is "C", which sorts every capital before every lowercase
+    // letter — "AZ…" before "Ad…" — and ~240 clients are stored in ALL CAPS,
+    // so `orderBy: fullName` scattered them ahead of everyone else. Sorting
+    // the matching id + name pairs in JS (a few thousand short rows) and then
+    // loading only the requested page keeps this cheap.
+    const matches = await prisma.client.findMany({ where, select: { id: true, fullName: true } });
+    matches.sort(byClientName);
+    const total   = matches.length;
+    const pageIds = matches.slice(skip, skip + limit).map((c) => c.id);
+    const rows = pageIds.length
+      ? await prisma.client.findMany({
+          where: { id: { in: pageIds } },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            fullName: true,
+            dob: true,
+            phone: true,
+            phoneCell: true,
+            phoneSecondary: true,
+            email: true,
+            insurance: true,
+            status: true,
+          }
+        })
+      : [];
+    const rowById = new Map(rows.map((r) => [r.id, r]));
+    const clients = pageIds.map((id) => rowById.get(id)).filter(Boolean);
 
     return res.json({
       data: clients,
@@ -502,10 +517,9 @@ router.get("/", requirePermission("aplus.clients.view"), async (req, res) => {
   // Returns only id + fullName — very fast, no decryption, no large payload
   if (req.query.fields === "minimal") {
     const clients = await prisma.client.findMany({
-      orderBy: { fullName: "asc" },
-      select: { id: true, fullName: true, phone: true, phoneCell: true, phoneSecondary: true },
+      select: { id: true, fullName: true, firstName: true, lastName: true, phone: true, phoneCell: true, phoneSecondary: true },
     });
-    return res.json(clients);
+    return res.json(clients.sort(byClientName));
   }
 
   // ── Legacy full-list mode (dropdowns in appointment/other pages) ─────────

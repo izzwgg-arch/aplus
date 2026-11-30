@@ -1708,7 +1708,32 @@ on every pause in typing, since the boundary was added on 2026-09-17. The key
 is now `location.pathname` only. **Do not put the query string back in that
 key**: any page that keeps filter/search/page state in the URL remounts on
 every change (losing focus, scroll and open modals). The scroll save/restore
-effects in the same file still use path + query on purpose.
+effects in the same file still use path + query on purpose. Deployed
+2026-11-30 (client-only; backup `/root/aba-dist-backup-20261130-210217.tar.gz`).
+
+### Client lists sort A–Z in JS, not in the database (2026-11-30)
+
+Reported with the above as "it is not in alphabetical order". The database
+collation is `C.UTF-8`, which sorts every capital before every lowercase
+letter ("AZ…" before "Ad…"), and 241 of 2,133 clients are stored in ALL CAPS,
+so `orderBy: { fullName: "asc" }` put them ahead of everyone else.
+`byClientName()` in `server/src/routes/client.routes.js` (trimmed,
+case-insensitive, id tie-break) now orders the paginated directory — it sorts
+the matching id + name pairs, then loads only the requested page — and the
+`fields=minimal` list. **Never rely on a Prisma `orderBy` on a name column in
+this database for display order.** Names are still a mix of "Last First" and
+"First Last"; sorting cannot fix that.
+
+### Calendar loads the MINIMAL client list (2026-11-30)
+
+`AppointmentsPage` fetched the legacy full `/api/clients` (1.4 MB — every
+client's decrypted address and notes) just to fill the client picker. It now
+uses `?fields=minimal`, which gained `firstName` / `lastName` for the picker's
+search. Still heavy and NOT changed: `GET /api/appointments` returns every
+appointment ever with the full client row (1.7 MB) and is re-fetched after
+every save; and nginx compresses only `text/html` (`gzip_types` is commented
+out in `/etc/nginx/nginx.conf`), so JS bundles and API JSON cross the Atlantic
+uncompressed.
 
 ## Git line endings on this machine (2026-09-17)
 

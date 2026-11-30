@@ -1749,7 +1749,10 @@ export default function AppointmentsPage() {
     try {
       const [a, c, s, p] = await Promise.all([
         api.get("/appointments"),
-        api.get("/clients"),
+        // Names only: the picker needs id + name. The full list is ~1.4 MB
+        // (every client's decrypted address and notes) and made the calendar
+        // slow to open.
+        api.get("/clients", { params: { fields: "minimal" } }),
         api.get("/services", { params: { status: "active" } }),
         api.get("/providers", { params: { status: "active" } }),
       ]);
