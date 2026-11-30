@@ -60,8 +60,11 @@ export default function AppLayout() {
         <main ref={mainRef} id="app-main-scroll" className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
           {/* A crash inside one page must not blank the whole app: the shell,
               sidebar and top bar stay up and the page area shows the error.
-              Keyed by route so leaving the page clears it. */}
-          <ErrorBoundary key={routeKey} source="page">
+              Keyed by PATH so leaving the page clears it. Never key this by the
+              query string: pages that keep their search text in the URL
+              (Clients) would be torn down and rebuilt on every keystroke,
+              which throws the cursor out of the search box. */}
+          <ErrorBoundary key={location.pathname} source="page">
             <Outlet />
           </ErrorBoundary>
         </main>

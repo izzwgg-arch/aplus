@@ -1697,6 +1697,19 @@ closed**: as of 2026-10-20 the server's `InvoicesPage.jsx`,
 `invoice.routes.js`, `payment.routes.js` and `quickbooksService.js` all
 hash-match the repo, and the invoice/payment edit modals are live.
 
+### The page error boundary is keyed by PATH, not path + query (fixed 2026-11-30)
+
+Reported as "when you search for a client I can only type one letter at a
+time and then have to click again". `AppLayout` keyed the page
+`ErrorBoundary` by `pathname + search`. The Clients page writes its search
+text into the URL (`?search=`) 300 ms after a keystroke, so the key changed,
+React tore down and rebuilt the whole page, and the search box lost focus —
+on every pause in typing, since the boundary was added on 2026-09-17. The key
+is now `location.pathname` only. **Do not put the query string back in that
+key**: any page that keeps filter/search/page state in the URL remounts on
+every change (losing focus, scroll and open modals). The scroll save/restore
+effects in the same file still use path + query on purpose.
+
 ## Git line endings on this machine (2026-09-17)
 
 The system gitconfig has `core.autocrlf=true` but `.git/config` sets it to
