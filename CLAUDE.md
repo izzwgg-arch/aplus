@@ -2234,6 +2234,10 @@ cards covered the whole clinic for BT/RBT users too.
   record). The list endpoints were already scoped.
 - Not checked: `POST /api/sessions/[sessionId]/generate-note` and any `GET` on
   `/api/trials` — the search flagged them as possibly unscoped by-ID routes.
+- **Deployed 2026-11-30** (`9b07659`, git-based Tracker deploy; server went
+  `11d0faa` → `9b07659`). Verified: `/smart-steps`, `/login`,
+  `/api/auth/session` and `/csrf` all 200, the new scoping is in the running
+  build, error log idle. **Not** tested with a real BT/RBT login.
 
 ## Rule 5: Deploy (step 3 of the Rule 0 end-of-task sequence)
 
