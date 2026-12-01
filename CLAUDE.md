@@ -1731,9 +1731,17 @@ client's decrypted address and notes) just to fill the client picker. It now
 uses `?fields=minimal`, which gained `firstName` / `lastName` for the picker's
 search. Still heavy and NOT changed: `GET /api/appointments` returns every
 appointment ever with the full client row (1.7 MB) and is re-fetched after
-every save; and nginx compresses only `text/html` (`gzip_types` is commented
-out in `/etc/nginx/nginx.conf`), so JS bundles and API JSON cross the Atlantic
-uncompressed.
+every save.
+
+**nginx compression was turned on 2026-12-01** (user-approved). Until then
+`gzip on` had `gzip_types` commented out, so only `text/html` was compressed
+and JS bundles and API JSON crossed the Atlantic at full size. Now enabled in
+`/etc/nginx/nginx.conf`: `gzip_vary`, `gzip_proxied any`, `gzip_comp_level 5`,
+`gzip_min_length 1024`, and `gzip_types` for JSON / JS / CSS / XML / SVG. It
+applies to BOTH apps (the config is shared). Verified: the Scheduling main
+bundle went 221 KB -> 75 KB on the wire, and the Tracker login, manifest and
+`/api/auth/session` still answer 200. Rollback: copy
+`/root/nginx-backup/nginx.conf.20261201-160014` back, `nginx -t`, reload.
 
 Both deployed 2026-11-30 (`6eb61fe`; `client.routes.js` and
 `AppointmentsPage.jsx` matched the repo base on the server; backup
