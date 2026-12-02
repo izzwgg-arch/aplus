@@ -17,6 +17,7 @@ import {
   behaviorSentence,
   noBehaviorSentence,
 } from "@/lib/btNoteVoice";
+import { formatClinicDate, clinicServiceDate } from "@/lib/clinicTime";
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -51,8 +52,9 @@ function generateBTNoteContent(opts: {
   const { sessionId, clientName, providerName, sessionDate, mode, sessionTargets, behaviors } = opts;
   const seed = voiceSeed(sessionId);
 
-  const dateStr   = sessionDate.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-  const shortDate = sessionDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  // The clinic's calendar day, NOT the server's (Berlin) — see clinicTime.ts.
+  const dateStr   = formatClinicDate(sessionDate, { month: "long", day: "numeric", year: "numeric" });
+  const shortDate = formatClinicDate(sessionDate);
   const modeLabel = mode === "DTT" ? "Discrete Trial Training (DTT)" : mode;
 
   /* Only goals that actually have trials count toward the session's accuracy —
@@ -209,7 +211,7 @@ export async function POST(
         sessionId:       s.id,
         title:           generated.title,
         type:            "BT_SESSION",
-        serviceDate:     s.startedAt,
+        serviceDate:     clinicServiceDate(s.startedAt),
         providerName:    s.user?.name ?? null,
         content:         generated.content,
         recommendations: generated.recommendations,

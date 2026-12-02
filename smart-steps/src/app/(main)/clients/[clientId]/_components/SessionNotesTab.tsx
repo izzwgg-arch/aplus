@@ -48,11 +48,17 @@ const BCBA_BADGE: Record<string, string> = {
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  // Extract YYYY-MM-DD without timezone interpretation
-  const datePart = iso.split('T')[0];
-  const [year, month, day] = datePart.split('-').map(Number);
-  // Create local date at midnight (not UTC) to avoid timezone shift
-  return new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  // A bare "YYYY-MM-DD" is a calendar day: build it locally, never as UTC
+  // midnight. A full timestamp is an instant: read its day on the local
+  // (clinic) clock — slicing its UTC date put any session from 7 PM on New
+  // York time on the next day.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [year, month, day] = iso.split("-").map(Number);
+    return new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  }
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** Local "HH:MM" for a timestamp, matching how a typed note stores its times. */

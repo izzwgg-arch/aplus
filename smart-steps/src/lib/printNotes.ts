@@ -37,12 +37,17 @@ export type PrintableNote = {
 
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  // Extract YYYY-MM-DD without timezone interpretation
-  const datePart = iso.split('T')[0];
-  const [year, month, day] = datePart.split('-').map(Number);
-  if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) return "—";
-  // Create local date at midnight (not UTC) to avoid timezone shift
-  const d = new Date(year, month - 1, day);
+  // Same rule as the note cards: a bare "YYYY-MM-DD" is a calendar day built
+  // locally; a full timestamp is read on the local (clinic) clock, not sliced
+  // to its UTC date (which is the next day for any session from 7 PM NY time).
+  let d: Date;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [year, month, day] = iso.split("-").map(Number);
+    d = new Date(year, month - 1, day);
+  } else {
+    d = new Date(iso);
+  }
+  if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 }
 

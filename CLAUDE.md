@@ -876,6 +876,31 @@ different notes, the same id reproduces its text across runs, 2000 synthetic
 ids spread roughly evenly across the four opening variants (475/494/509/522),
 and the one-trial / one-goal edges read correctly.
 
+## Tracker generated notes are dated on the CLINIC's clock (fixed 2026-12-02)
+
+Reported as "session notes are dated one day after the session". The
+production server's clock is **Europe/Berlin** (`/etc/localtime`, 6 h ahead
+of New York), and `generate-note` built the title and the narrative's date
+with a bare `toLocaleDateString()` — so every session starting at 6 PM or
+later NY time got a note titled, and narrated, with the NEXT day. 51 existing
+BT notes carry such a title (Oct 42, Nov 5, Dec 4). Their stored
+`serviceDate` was right: 1,633 of 1,635 notes match their session's NY day.
+
+- **`src/lib/clinicTime.ts`** (`CLINIC_TIME_ZONE`, `formatClinicDate`,
+  `clinicServiceDate`) is the one way server code turns an instant into a
+  calendar day. Never call `toLocaleDateString()` without a `timeZone` in
+  server code — the server is not in the clinic's timezone.
+- Generated BT notes now store `serviceDate` as the clinic day at **noon UTC**
+  (same calendar day under every reading), not the raw session start.
+- The note editor's date box used `toISOString().slice(0, 10)` (the UTC day):
+  an evening session's note opened there showed the next day and SAVING wrote
+  it back permanently; a new note started after 7 PM defaulted to tomorrow.
+  It now reads the local day. The note cards and the printed PDF read a full
+  timestamp on the local clock instead of slicing its UTC date.
+- The parent portal's session and progress dates had the same Berlin bug.
+- **Existing wrong titles/narratives were NOT rewritten** — notes are
+  snapshots. "Generate Again" in the app produces a correctly dated one.
+
 ## Tracker BT session notes are SHORT (2026-10-22)
 
 The generated BT session note was five sections long and listed every goal

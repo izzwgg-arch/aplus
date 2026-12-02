@@ -146,9 +146,18 @@ function toClockString(iso: string): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/**
+ * The calendar day for the date box, read in the BROWSER's (the clinic's)
+ * timezone. `toISOString().slice(0, 10)` is the UTC day, which is already
+ * tomorrow from 7 PM in New York — so an evening session's note opened here
+ * showed the next day, and saving wrote that wrong day back permanently.
+ * A bare "YYYY-MM-DD" is taken as-is (parsing it would mean UTC midnight).
+ */
 function toDateInputValue(iso: string | null | undefined): string {
-  if (!iso) return new Date().toISOString().slice(0, 10);
-  return new Date(iso).toISOString().slice(0, 10);
+  if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const d = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function bcbaDefaultContent(serviceType: string, clientName: string, providerName: string): string {

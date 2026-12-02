@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyParentToken } from "@/app/api/parent/generate-token/route";
+import { formatClinicDate } from "@/lib/clinicTime";
 
 export async function GET(
   req: Request,
@@ -79,7 +80,7 @@ export async function GET(
   const weeklyMap = new Map<string, { correct: number; total: number }>();
   for (const target of allTargets) {
     for (const trial of target.trials) {
-      const week = new Date(trial.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      const week = formatClinicDate(new Date(trial.createdAt), { month: "short", day: "numeric" });
       const entry = weeklyMap.get(week) ?? { correct: 0, total: 0 };
       entry.total++;
       if (trial.result === "CORRECT") entry.correct++;
@@ -94,7 +95,7 @@ export async function GET(
     }));
 
   const recentSessions = client.sessions.map((s) => ({
-    date: s.startedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+    date: formatClinicDate(s.startedAt),
     duration: s.endedAt
       ? Math.round((new Date(s.endedAt).getTime() - new Date(s.startedAt).getTime()) / 60000)
       : null,
