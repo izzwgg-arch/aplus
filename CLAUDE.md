@@ -2304,6 +2304,55 @@ cards covered the whole clinic for BT/RBT users too.
   `/api/auth/session` and `/csrf` all 200, the new scoping is in the running
   build, error log idle. **Not** tested with a real BT/RBT login.
 
+## Tracker client Authorizations tab — insurance hours, entered by hand (2026-12-03)
+
+Asked as "a tab to add in authorization period and how many hours they get,
+how many hours were actually used". It was first built in the Management
+platform (Smart-steps repo, kept there), then scoped for A+ Scheduling; asked
+with all three apps side by side, the user said **"the ABA section" = this
+Tracker**, with hours used **typed in by hand for now** ("first do it and I'll
+fix after I see it"). Uploading a timesheet or pulling hours from session
+notes / the Management platform's timesheets is a later step, not built.
+
+- **Tab:** client page -> **Authorizations** (`?tab=authorizations`,
+  `_components/AuthorizationsTab.tsx`). Each card: service type + CPT code
+  (both free text, with suggestions — 97151–97158), date range, auth #,
+  **Authorized / Used / Remaining in hours with units underneath**, a usage
+  bar, notes, and a status: Inactive, Expired (· over by N), Over by N hrs,
+  Used up, Not started, Running low (<20% left), Ends in N days (≤14), Active.
+  "Hours used" expands to the usage lines (date, amount, note) with add / edit
+  / remove. Authorizations are edited or **deactivated** (Power button,
+  reactivate the same way; "Show inactive" toggle) — never deleted.
+- **Hours or units:** every amount has an Hours/Units toggle. Everything is
+  STORED IN HOURS; `enteredAs` + `minutesPerUnit` (default 15, editable per
+  authorization) only drive display and the edit form. Math and statuses live
+  in `src/lib/authorizations.ts` (tests: `authorizations.test.ts`).
+- **Tables** (migration `20261203000000_client_authorizations`, idempotent):
+  `ClientAuthorization` (clientId, startDate, endDate, cptCode, serviceType,
+  authorizedHours, enteredAs, minutesPerUnit, authNumber, notes, isActive,
+  createdById) and `ClientAuthorizationUsage` (authorizationId, date, hours,
+  enteredAs, note, createdById). Dates are date-only at **noon UTC**
+  (`clinicTime.ts` convention); the API speaks `YYYY-MM-DD`.
+- **API:** `/api/clients/[clientId]/authorizations` (GET, POST),
+  `.../[authId]` (PATCH — `{isActive}` alone toggles, otherwise full form),
+  `.../[authId]/usage` (POST), `.../usage/[usageId]` (PATCH, DELETE). Every
+  write is audit-logged (`CREATE_AUTHORIZATION`, `UPDATE_AUTHORIZATION`,
+  `*_AUTHORIZATION_USAGE`).
+- **Who:** view = `smartsteps.clients.view.all`, change =
+  `smartsteps.clients.edit.all` (`src/lib/authorizationApi.ts`). So BCBA,
+  Supervisor and Admin edit, Read Only views, **RBTs do not see the tab**
+  (403 from the API). Existing keys — nothing to seed.
+- Verified 2026-12-03 against a throwaway local Postgres (PGlite): migration
+  run twice is a no-op the second time and leaves the DB equal to the schema
+  (`prisma migrate diff` empty); add/edit/deactivate, units<->hours, Running
+  low / Over by / Ends in, validation, cross-client 404 and RBT 403 all
+  checked in the running app.
+
+Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
+`/api/clients/...` without the `/smart-steps` prefix (and its route only
+admits users with a ClientAssignment), so that tab likely cannot load in
+production.
+
 ## Rule 5: Deploy (step 3 of the Rule 0 end-of-task sequence)
 
 ### Smart Steps ABA Tracker (git-based, re-wired 2026-08-13)

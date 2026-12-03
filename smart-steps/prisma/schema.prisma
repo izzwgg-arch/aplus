@@ -199,6 +199,7 @@ model Client {
   behaviorPlan      BehaviorPlan?
   clientAssessments ClientAssessment[]
   clientReports     ClientReport[]
+  authorizations    ClientAuthorization[]
 }
 
 model ClientAssignment {
@@ -284,6 +285,50 @@ model ParentTrainingGoal {
 
   @@index([clientId])
   @@index([status])
+}
+
+// Insurance authorization period for a client: how many hours the payer
+// approved between two dates, and the hours used against it. Amounts are
+// stored in HOURS; `enteredAs` + `minutesPerUnit` only say how the user typed
+// them, so the tab can show units alongside. Dates are date-only, stored as
+// noon UTC (see src/lib/clinicTime.ts). Hours used are entered by hand for now
+// (ClientAuthorizationUsage) — nothing is pulled from sessions yet.
+model ClientAuthorization {
+  id              String                     @id @default(cuid())
+  clientId        String
+  startDate       DateTime
+  endDate         DateTime
+  cptCode         String?
+  serviceType     String?
+  authorizedHours Float
+  enteredAs       String                     @default("HOURS") // HOURS | UNITS
+  minutesPerUnit  Int                        @default(15)
+  authNumber      String?
+  notes           String?
+  isActive        Boolean                    @default(true)
+  createdById     String?
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  client          Client                     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  usage           ClientAuthorizationUsage[]
+
+  @@index([clientId])
+}
+
+// One manually entered chunk of hours used against an authorization.
+model ClientAuthorizationUsage {
+  id              String              @id @default(cuid())
+  authorizationId String
+  date            DateTime
+  hours           Float
+  enteredAs       String              @default("HOURS") // HOURS | UNITS
+  note            String?
+  createdById     String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  authorization   ClientAuthorization @relation(fields: [authorizationId], references: [id], onDelete: Cascade)
+
+  @@index([authorizationId])
 }
 
 // Measurable ABA target

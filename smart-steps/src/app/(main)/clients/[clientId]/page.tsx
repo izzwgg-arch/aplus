@@ -12,7 +12,7 @@ import {
   ArrowLeft, BookOpen, Brain, Calendar, ChevronRight, ClipboardList, Edit2,
   FileText, Target, TrendingUp, User, Share2, Play, Layers,
   CheckCircle2, Circle, Star, Plus, Activity, StickyNote,
-  BarChart2, LayoutGrid, Zap, Archive,
+  BarChart2, LayoutGrid, Zap, Archive, ShieldCheck,
 } from "lucide-react";
 import { useState, Suspense, Component, type ReactNode, type ErrorInfo } from "react";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ import { SessionSnapshotDrawer } from "./_components/SessionSnapshotDrawer";
 import { SessionNotesTab } from "./_components/SessionNotesTab";
 import { SessionsTab } from "./_components/SessionsTab";
 import { ParentTrainingGoalsTab } from "./_components/ParentTrainingGoalsTab";
+import { AuthorizationsTab } from "./_components/AuthorizationsTab";
 import { usePermissions } from "@/hooks/usePermissions";
 import { formatMinutesAsHours } from "@/lib/formatDuration";
 
@@ -70,6 +71,7 @@ const TABS = [
   { id: "schedule",    label: "Schedule",             icon: Calendar   },
   { id: "graphs",      label: "Graphs",               icon: BarChart2  },
   { id: "notes",       label: "Notes",                icon: StickyNote },
+  { id: "authorizations", label: "Authorizations",   icon: ShieldCheck },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -266,6 +268,9 @@ function ClientHubInner() {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const canArchiveClient = canAny(["smartsteps.clients.archive"]);
+  // Same keys the authorizations API enforces (src/lib/authorizationApi.ts).
+  const canViewAuthorizations = canAny(["smartsteps.clients.view.all"]);
+  const canEditAuthorizations = canAny(["smartsteps.clients.edit.all"]);
 
   async function restoreClient() {
     if (!confirm("Restore this client? They will appear in the active client list again.")) return;
@@ -513,7 +518,7 @@ function ClientHubInner() {
         className="mb-6"
       >
         <div className="flex gap-1 overflow-x-auto scrollbar-hide rounded-xl bg-[var(--glass-bg)] p-1 border border-[var(--glass-border)]">
-          {TABS.map((tab) => {
+          {TABS.filter((tab) => tab.id !== "authorizations" || canViewAuthorizations).map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
@@ -750,6 +755,19 @@ function ClientHubInner() {
                 clientName={client.name}
                 userName={authSession?.user?.name ?? ""}
               />
+            </TabErrorBoundary>
+          )}
+
+          {/* AUTHORIZATIONS TAB */}
+          {activeTab === "authorizations" && (
+            <TabErrorBoundary label="Authorizations">
+              {canViewAuthorizations ? (
+                <AuthorizationsTab clientId={clientId} canEdit={canEditAuthorizations} />
+              ) : (
+                <div className="glass-card p-8 text-center text-sm text-zinc-500">
+                  You don&apos;t have access to this client&apos;s authorizations.
+                </div>
+              )}
             </TabErrorBoundary>
           )}
         </motion.div>

@@ -1,0 +1,116 @@
+/**
+ * Insurance authorizations — hours/units math and status, shared by the API
+ * routes and the client Authorizations tab.
+ *
+ * Every amount is stored in HOURS. A unit is `minutesPerUnit` minutes (15 by
+ * default, the usual ABA CPT unit); units are only a way of typing and
+ * reading the same number.
+ *
+ * Dates are date-only. They travel as "YYYY-MM-DD" and are stored as noon UTC
+ * (the same convention as a note's serviceDate, see clinicTime.ts), so a
+ * `.slice(0, 10)` of the stored ISO string is always the intended day.
+ */
+
+export type AmountUnit = "HOURS" | "UNITS";
+
+export const DEFAULT_MINUTES_PER_UNIT = 15;
+/** "Running low" when less than this share of the authorized hours is left. */
+export const LOW_BALANCE_FRACTION = 0.2;
+/** "Ends in N days" when the end date is this close. */
+export const ENDING_SOON_DAYS = 14;
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isDateOnly(value: unknown): value is string {
+  if (typeof value !== "string" || !DATE_ONLY.test(value)) return false;
+  const d = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+/** "YYYY-MM-DD" → the noon-UTC instant stored in the database. */
+export function dateOnlyToStored(value: string): Date {
+  return new Date(`${value}T12:00:00Z`);
+}
+
+/** Stored instant (or ISO string) → "YYYY-MM-DD". */
+export function storedToDateOnly(value: Date | string): string {
+  return (typeof value === "string" ? value : value.toISOString()).slice(0, 10);
+}
+
+export function normalizeUnit(value: unknown): AmountUnit {
+  return value === "UNITS" ? "UNITS" : "HOURS";
+}
+
+export function normalizeMinutesPerUnit(value: unknown): number {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 1 && n <= 240 ? n : DEFAULT_MINUTES_PER_UNIT;
+}
+
+export function toHours(amount: number, unit: AmountUnit, minutesPerUnit: number): number {
+  return unit === "UNITS" ? (amount * minutesPerUnit) / 60 : amount;
+}
+
+export function hoursToUnits(hours: number, minutesPerUnit: number): number {
+  return (hours * 60) / minutesPerUnit;
+}
+
+/** Two decimals, trailing zeros trimmed: 2.5, 10, 0.25. */
+export function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function formatHours(hours: number): string {
+  const h = round2(hours);
+  return `${h} ${Math.abs(h) === 1 ? "hr" : "hrs"}`;
+}
+
+export function formatUnits(units: number): string {
+  const u = round2(units);
+  return `${u} ${Math.abs(u) === 1 ? "unit" : "units"}`;
+}
+
+/** Whole days from `from` to `to` (both "YYYY-MM-DD"). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((dateOnlyToStored(to).getTime() - dateOnlyToStored(from).getTime()) / 86_400_000);
+}
+
+export type AuthStatusTone = "green" | "amber" | "red" | "blue" | "gray";
+export type AuthStatus = { key: string; label: string; tone: AuthStatusTone };
+
+export type AuthorizationNumbers = {
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  authorizedHours: number;
+  usedHours: number;
+  isActive: boolean;
+};
+
+/**
+ * One status per authorization, most urgent first: inactive, expired, over,
+ * used up, not started, running low, ending soon, active.
+ */
+export function authorizationStatus(a: AuthorizationNumbers, today: string): AuthStatus {
+  const remaining = round2(a.authorizedHours - a.usedHours);
+
+  if (!a.isActive) return { key: "inactive", label: "Inactive", tone: "gray" };
+  if (a.endDate < today) {
+    return remaining < 0
+      ? { key: "expired_over", label: `Expired · over by ${formatHours(-remaining)}`, tone: "red" }
+      : { key: "expired", label: "Expired", tone: "gray" };
+  }
+  if (remaining < 0) return { key: "over", label: `Over by ${formatHours(-remaining)}`, tone: "red" };
+  if (remaining === 0) return { key: "used_up", label: "Used up", tone: "red" };
+  if (a.startDate > today) return { key: "not_started", label: "Not started", tone: "blue" };
+  if (a.authorizedHours > 0 && remaining / a.authorizedHours < LOW_BALANCE_FRACTION) {
+    return { key: "low", label: "Running low", tone: "amber" };
+  }
+  const daysLeft = daysBetween(today, a.endDate);
+  if (daysLeft <= ENDING_SOON_DAYS) {
+    return {
+      key: "ending",
+      label: daysLeft === 0 ? "Ends today" : `Ends in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`,
+      tone: "amber",
+    };
+  }
+  return { key: "active", label: "Active", tone: "green" };
+}
