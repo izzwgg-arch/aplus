@@ -2490,7 +2490,11 @@ hundreds of timesheet lines and zero Tracker sessions).
   panel on `/authorizations` (`GET/PATCH /api/authorizations/timesheet-links`,
   audit `UPDATE_TIMESHEET_LINK`), which suggests near-miss spellings. At
   deploy, five active children were spelled differently in the two apps (one
-  of them inactive in the timesheet app) and need that click.
+  of them inactive in the timesheet app). At the user's request they were
+  linked the same day straight in the prod DB (dry run first, each name
+  unique on both sides; no audit entry, since no user did it). All 13 active
+  children now resolve. One of them has NO timesheets at all in the
+  Management app, so his authorizations show hand-entered hours only.
 - Migration `20261208100000_timesheet_link` (two nullable columns,
   idempotent). Verified locally: old schema + migration twice = schema;
   against the LIVE feed one child's Jun-Dec direct-therapy hours (556.75)
