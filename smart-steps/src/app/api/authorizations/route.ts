@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { guard, serializeAuthorization } from "@/lib/authorizationApi";
+import { attachTimesheetUsage, guard, serializeAuthorization } from "@/lib/authorizationApi";
 
 /**
  * Every child's authorizations in one list, for the clinic-wide
@@ -15,15 +15,15 @@ export async function GET(req: Request) {
 
   const rows = await prisma.clientAuthorization.findMany({
     where: includeArchived ? {} : { client: { isArchived: false } },
-    include: { usage: true, client: { select: { id: true, name: true, isArchived: true } } },
+    include: { usage: true, client: { select: { id: true, name: true, isArchived: true, timesheetClientId: true } } },
     orderBy: [{ isActive: "desc" }, { endDate: "desc" }],
   });
 
-  return NextResponse.json(
-    rows.map(({ client, ...a }) => ({
-      ...serializeAuthorization(a),
-      clientName: client.name,
-      clientArchived: client.isArchived,
-    })),
-  );
+  const list = rows.map(({ client, ...a }) => ({
+    ...serializeAuthorization(a),
+    clientName: client.name,
+    clientArchived: client.isArchived,
+  }));
+  const children = Array.from(new Map(rows.map((r) => [r.client.id, r.client])).values());
+  return NextResponse.json(await attachTimesheetUsage(list, children));
 }

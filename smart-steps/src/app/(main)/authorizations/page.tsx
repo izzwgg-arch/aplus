@@ -1,10 +1,10 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, Plus, Search, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, FileSpreadsheet, Link2, Plus, Search, ShieldCheck, X } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
@@ -27,6 +27,162 @@ import {
   type AuthForm,
   type Authorization,
 } from "../clients/[clientId]/_components/AuthorizationsTab";
+
+type LinkChild = {
+  id: string;
+  name: string;
+  linkedTo: { id: string; name: string } | null;
+  how: "manual" | "name" | "off" | null;
+  suggestion: { id: string; name: string } | null;
+};
+type LinksResponse = {
+  state: "ok" | "unavailable" | "not_configured";
+  children: LinkChild[];
+  timesheetClients: { id: string; name: string; active: boolean }[];
+};
+
+/**
+ * Which child in the Tracker is which child in the timesheet app. Exact name
+ * matches link themselves; different spellings are linked here, once.
+ */
+function TimesheetLinksPanel({ canEdit, startOpen, onChanged }: { canEdit: boolean; startOpen: boolean; onChanged: () => void }) {
+  const [openChoice, setOpen] = useState<boolean | null>(null);
+  const open = openChoice ?? startOpen;
+  const [picks, setPicks] = useState<Record<string, string>>({});
+
+  const { data, isLoading, refetch } = useQuery<LinksResponse>({
+    queryKey: ["authorizations", "timesheet-links"],
+    queryFn: async () => {
+      const res = await fetch("/smart-steps/api/authorizations/timesheet-links");
+      if (!res.ok) throw new Error("Could not load timesheet links.");
+      return res.json();
+    },
+  });
+
+  const save = useMutation({
+    mutationFn: async ({ clientId, timesheetClientId }: { clientId: string; timesheetClientId: string | null }) => {
+      const res = await fetch("/smart-steps/api/authorizations/timesheet-links", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, timesheetClientId }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error === "Forbidden" ? "You don't have permission to change links." : body.error || "Could not save");
+    },
+    onSuccess: (_d, vars) => {
+      toast.success(vars.timesheetClientId === "NONE" ? "Marked as not in the timesheet app" : vars.timesheetClientId ? "Linked" : "Link removed");
+      setPicks((p) => {
+        const next = { ...p };
+        delete next[vars.clientId];
+        return next;
+      });
+      refetch();
+      onChanged();
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save"),
+  });
+
+  if (isLoading || !data) return null;
+  if (data.state !== "ok") {
+    return (
+      <div className="glass-card flex items-center gap-2 p-3 text-xs text-amber-500">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        {data.state === "not_configured"
+          ? "The connection to the timesheet app is not set up on this server, so only hours added by hand are counted."
+          : "The timesheet app couldn't be reached just now, so only hours added by hand are shown. Try again in a minute."}
+      </div>
+    );
+  }
+
+  const unlinked = data.children.filter((c) => !c.linkedTo && c.how !== "off");
+  const needsLook = unlinked.length;
+
+  return (
+    <div className="glass-card p-0">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+      >
+        <span className="flex items-center gap-2 text-sm font-medium text-zinc-200">
+          <FileSpreadsheet className="h-4 w-4 text-[var(--accent-cyan)]" />
+          Timesheet app link
+          <span className="text-xs font-normal text-zinc-500">
+            {data.children.length - needsLook} of {data.children.length} children linked
+          </span>
+          {needsLook > 0 && (
+            <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-500">
+              {needsLook} to check
+            </span>
+          )}
+        </span>
+        {open ? <ChevronDown className="h-4 w-4 text-zinc-500" /> : <ChevronRight className="h-4 w-4 text-zinc-500" />}
+      </button>
+      {open && (
+        <div className="border-t border-[var(--glass-border)] px-4 pb-4 pt-3">
+          <p className="mb-3 text-xs text-zinc-500">
+            Hours, invoices and payments are read from the timesheet app (smartstepsabapc.org). Children with the same name
+            in both apps are linked automatically. Pick the right child for any spelled differently.
+          </p>
+          <ul className="divide-y divide-[var(--glass-border)]">
+            {[...unlinked, ...data.children.filter((c) => c.linkedTo || c.how === "off")].map((c) => {
+              const current = c.linkedTo?.id ?? (c.how === "off" ? "NONE" : "");
+              const pick = picks[c.id] ?? (c.linkedTo ? c.linkedTo.id : c.how === "off" ? "NONE" : c.suggestion?.id ?? "");
+              const changed = pick !== current;
+              return (
+                <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 text-sm">
+                  <span className="w-48 shrink-0 font-medium text-zinc-200">{c.name}</span>
+                  <span className="w-44 shrink-0 text-xs">
+                    {c.linkedTo ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-500">
+                        <Check className="h-3.5 w-3.5" /> {c.how === "name" ? "Linked by name" : "Linked"}
+                      </span>
+                    ) : c.how === "off" ? (
+                      <span className="text-zinc-500">Not in the timesheet app</span>
+                    ) : c.suggestion ? (
+                      <span className="text-amber-500">Different spelling — check</span>
+                    ) : (
+                      <span className="text-amber-500">No match found</span>
+                    )}
+                  </span>
+                  {canEdit ? (
+                    <>
+                      <select
+                        className="field-input min-w-[14rem] flex-1 text-sm"
+                        value={pick}
+                        onChange={(e) => setPicks((p) => ({ ...p, [c.id]: e.target.value }))}
+                      >
+                        <option value="">— Not linked —</option>
+                        {data.timesheetClients.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                            {t.id === c.suggestion?.id && !c.linkedTo ? " (suggested)" : ""}
+                            {!t.active ? " (inactive)" : ""}
+                          </option>
+                        ))}
+                        <option value="NONE">Not in the timesheet app</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!changed || save.isPending}
+                        onClick={() => save.mutate({ clientId: c.id, timesheetClientId: pick || null })}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-cyan)] px-3 py-1.5 text-xs font-medium text-black hover:opacity-90 disabled:opacity-30"
+                      >
+                        <Link2 className="h-3.5 w-3.5" /> {pick ? (pick === "NONE" ? "Save" : "Link") : "Unlink"}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-xs text-zinc-400">{c.linkedTo?.name ?? "—"}</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Clinic-wide list of every child's insurance authorizations: which codes
@@ -84,6 +240,8 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub?:
   );
 }
 
+const noopSubscribe = () => () => {};
+
 export default function AuthorizationsPage() {
   const qc = useQueryClient();
   const { canAny, isLoading: permsLoading } = usePermissions();
@@ -97,6 +255,12 @@ export default function AuthorizationsPage() {
   const [editing, setEditing] = useState<Row | null>(null);
   const [adding, setAdding] = useState(false);
   const [newClientId, setNewClientId] = useState("");
+  // ?links=1 (from a card's "Link children") opens the timesheet link panel.
+  const linksOpen = useSyncExternalStore(
+    noopSubscribe,
+    () => new URLSearchParams(window.location.search).get("links") === "1",
+    () => false,
+  );
 
   const { data = [], isLoading, error, refetch } = useQuery<Row[]>({
     queryKey: ["authorizations", "all"],
@@ -169,11 +333,13 @@ export default function AuthorizationsPage() {
     let authorized = 0;
     let used = 0;
     let billedAmount = 0;
+    let paidAmount = 0;
     let unbilled = 0;
     for (const a of rows) {
       authorized += a.authorizedHours;
       used += a.usedHours;
       billedAmount += a.billedAmount;
+      paidAmount += a.paidAmount;
       unbilled += a.unbilledHours;
     }
     return {
@@ -181,6 +347,7 @@ export default function AuthorizationsPage() {
       authorized: round2(authorized),
       used: round2(used),
       billedAmount: round2(billedAmount),
+      paidAmount: round2(paidAmount),
       unbilled: round2(unbilled),
     };
   }, [rows]);
@@ -203,7 +370,8 @@ export default function AuthorizationsPage() {
             <ShieldCheck className="h-6 w-6 text-[var(--accent-cyan)]" /> Authorizations
           </h1>
           <p className="text-sm text-zinc-500">
-            Which codes were approved for each child, how much was used, what was billed and what is left.
+            Which codes were approved for each child, how much was used, billed and paid, and what is left. Hours come
+            from the timesheet app automatically.
           </p>
         </div>
         {canEdit && !adding && (
@@ -250,11 +418,14 @@ export default function AuthorizationsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      {canView && <TimesheetLinksPanel canEdit={canEdit} startOpen={linksOpen} onChanged={refresh} />}
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <Tile label="Children" value={String(totals.children)} sub={`${rows.length} authorization${rows.length === 1 ? "" : "s"}`} />
         <Tile label="Authorized" value={formatHours(totals.authorized)} />
         <Tile label="Used" value={formatHours(totals.used)} />
         <Tile label="Billed" value={formatMoney(totals.billedAmount)} />
+        <Tile label="Paid" value={formatMoney(totals.paidAmount)} tone={totals.paidAmount > 0 ? "text-emerald-500" : undefined} />
         <Tile
           label="Used, not billed"
           value={formatHours(totals.unbilled)}
@@ -313,7 +484,7 @@ export default function AuthorizationsPage() {
         </div>
       ) : (
         <div className="glass-card overflow-x-auto p-0">
-          <table className="w-full min-w-[56rem] text-sm">
+          <table className="w-full min-w-[62rem] text-sm">
             <thead>
               <tr className="border-b border-[var(--glass-border)] text-left text-[11px] uppercase tracking-wide text-zinc-500">
                 <th className="px-3 py-2.5 font-medium">Child</th>
@@ -322,6 +493,7 @@ export default function AuthorizationsPage() {
                 <th className="px-3 py-2.5 text-right font-medium">Authorized</th>
                 <th className="px-3 py-2.5 text-right font-medium">Used</th>
                 <th className="px-3 py-2.5 text-right font-medium">Billed</th>
+                <th className="px-3 py-2.5 text-right font-medium">Paid</th>
                 <th className="px-3 py-2.5 text-right font-medium">Remaining</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
               </tr>
@@ -367,6 +539,10 @@ export default function AuthorizationsPage() {
                           <span className="block text-[11px] text-amber-500">{formatHours(a.unbilledHours)} not billed</span>
                         )}
                       </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200">
+                        {formatHours(a.paidHours)}
+                        <span className="block text-[11px] text-zinc-500">{a.paidAmount > 0 ? formatMoney(a.paidAmount) : "—"}</span>
+                      </td>
                       <HoursCell
                         hours={remaining}
                         minutesPerUnit={a.minutesPerUnit}
@@ -376,11 +552,14 @@ export default function AuthorizationsPage() {
                         <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_TEXT[a.status.tone]}`}>
                           {a.status.label}
                         </span>
+                        {a.timesheet.state === "not_linked" && (
+                          <span className="mt-1 block whitespace-nowrap text-[11px] text-amber-500">Not linked to timesheets</span>
+                        )}
                       </td>
                     </tr>
                     {open && (
                       <tr className="border-b border-[var(--glass-border)]">
-                        <td colSpan={8} className="p-3">
+                        <td colSpan={9} className="p-3">
                           <AuthorizationCard
                             clientId={a.clientId}
                             auth={a}

@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info, Receipt } from "lucide-react";
+import Link from "next/link";
+import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info, Receipt, FileSpreadsheet, AlertTriangle } from "lucide-react";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   authorizationStatus,
@@ -18,6 +19,16 @@ import {
   type AmountUnit,
   type AuthStatusTone,
 } from "@/lib/authorizations";
+import {
+  defaultServicesFor,
+  isPaidStatus,
+  parseServiceChoice,
+  serviceLabel,
+  TIMESHEET_OFF,
+  TIMESHEET_SERVICES,
+  type TimesheetGroup,
+  type TimesheetTotals,
+} from "@/lib/timesheetUsage";
 
 /* ── Types (mirror serializeAuthorization in src/lib/authorizationApi.ts) ── */
 
@@ -46,11 +57,25 @@ export type Authorization = {
   authNumber: string | null;
   notes: string | null;
   isActive: boolean;
+  timesheetServices: string | null;
+  /** Combined: hand-entered lines + timesheet app. */
   usedHours: number;
   billedHours: number;
   unbilledHours: number;
   billedAmount: number;
+  paidHours: number;
+  paidAmount: number;
   unbilledCount: number;
+  /** Hand-entered lines only. */
+  manual: { usedHours: number; billedHours: number; unbilledHours: number; billedAmount: number; unbilledCount: number };
+  timesheet: {
+    state: "ok" | "not_linked" | "off" | "no_services" | "unavailable" | "not_configured";
+    services: string[];
+    automatic: boolean;
+    linkedName: string | null;
+    linkedHow: "manual" | "name" | null;
+    totals: TimesheetTotals | null;
+  };
   usage: UsageEntry[];
 };
 
@@ -66,6 +91,8 @@ export type AuthForm = {
   authNumber: string;
   notes: string;
   isActive: boolean;
+  /** "" = automatic from the CPT code, "NONE" = off, else comma list. */
+  timesheetServices: string;
 };
 
 type UsageForm = {
@@ -139,6 +166,7 @@ export function emptyAuthForm(): AuthForm {
     authNumber: "",
     notes: "",
     isActive: true,
+    timesheetServices: "",
   };
 }
 
@@ -156,6 +184,7 @@ export function formFromAuth(a: Authorization): AuthForm {
     authNumber: a.authNumber ?? "",
     notes: a.notes ?? "",
     isActive: a.isActive,
+    timesheetServices: a.timesheetServices ?? "",
   };
 }
 
@@ -221,6 +250,70 @@ function Stat({
       <p className="text-[11px] text-zinc-500">
         {formatUnits(hoursToUnits(hours, minutesPerUnit))}
         {extra && <> · {extra}</>}
+      </p>
+    </div>
+  );
+}
+
+/** Which timesheet-app services count toward this authorization. */
+function TimesheetServicesField({
+  value,
+  cptCode,
+  serviceType,
+  onChange,
+}: {
+  value: string;
+  cptCode: string;
+  serviceType: string;
+  onChange: (v: string) => void;
+}) {
+  const choice = parseServiceChoice(value);
+  const mode = choice === "auto" ? "auto" : choice === "off" ? "off" : "custom";
+  const auto = defaultServicesFor(cptCode || null, serviceType || null);
+  const picked = Array.isArray(choice) ? choice : auto;
+  const autoText = auto.length
+    ? auto.map(serviceLabel).join(" + ")
+    : cptCode.trim() || serviceType.trim()
+      ? "nothing for this code"
+      : "enter a CPT code above";
+
+  return (
+    <div className="rounded-xl border border-[var(--glass-border)] p-3">
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+        <FileSpreadsheet className="h-3.5 w-3.5" /> Hours from the timesheet app
+      </p>
+      <select
+        className="field-input w-full text-sm sm:w-auto"
+        value={mode}
+        onChange={(e) => {
+          const m = e.target.value;
+          onChange(m === "auto" ? "" : m === "off" ? TIMESHEET_OFF : (auto.length ? auto : ["DirectCare"]).join(","));
+        }}
+      >
+        <option value="auto">Automatic from the code: {autoText}</option>
+        <option value="custom">Choose which services count…</option>
+        <option value="off">Don&apos;t pull from timesheets</option>
+      </select>
+      {mode === "custom" && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+          {TIMESHEET_SERVICES.map((svc) => (
+            <label key={svc.key} className="flex items-center gap-1.5 text-sm text-zinc-300">
+              <input
+                type="checkbox"
+                checked={picked.includes(svc.key)}
+                onChange={(e) => {
+                  const next = e.target.checked ? [...picked, svc.key] : picked.filter((k) => k !== svc.key);
+                  onChange(next.length ? next.join(",") : TIMESHEET_OFF);
+                }}
+              />
+              {svc.label}
+            </label>
+          ))}
+        </div>
+      )}
+      <p className="mt-1.5 text-[11px] text-zinc-500">
+        Timesheet hours for this child inside the authorization dates are counted as used; hours on an invoice count as
+        billed, and hours on a paid invoice as paid.
       </p>
     </div>
   );
@@ -340,6 +433,12 @@ export function AuthorizationForm({
           </label>
         )}
       </div>
+      <TimesheetServicesField
+        value={f.timesheetServices}
+        cptCode={f.cptCode}
+        serviceType={f.serviceType}
+        onChange={(v) => set("timesheetServices", v)}
+      />
       <Field label="Notes">
         <textarea className="field-input w-full text-sm" rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
@@ -420,7 +519,7 @@ function UsageSection({
   return (
     <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
       <div className="mb-2 flex items-center justify-between">
-        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Hours used &amp; billed</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Added by hand</p>
         {canEdit && !form && (
           <button
             type="button"
@@ -526,7 +625,9 @@ function UsageSection({
       )}
 
       {auth.usage.length === 0 ? (
-        <p className="text-xs text-zinc-500">No hours entered yet.</p>
+        <p className="text-xs text-zinc-500">
+          None. Use this only for hours that are not on a timesheet.
+        </p>
       ) : (
         <ul className="divide-y divide-[var(--glass-border)]">
           {auth.usage.map((u) => (
@@ -589,6 +690,112 @@ function UsageSection({
               )}
             </li>
           ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/* ── Hours from the timesheet app ── */
+
+function invoiceChip(g: TimesheetGroup) {
+  if (!g.invoiceId) {
+    return { text: "Not invoiced yet", cls: "border-amber-500/30 bg-amber-500/15 text-amber-500" };
+  }
+  if (isPaidStatus(g.invoiceStatus)) {
+    return {
+      text: `Paid${g.lastPaymentDate ? ` ${fmtDay(g.lastPaymentDate).replace(/, \d{4}$/, "")}` : ""}`,
+      cls: "border-emerald-500/30 bg-emerald-500/15 text-emerald-500",
+    };
+  }
+  if (g.invoiceStatus === "PARTIALLY_PAID") {
+    return { text: "Partly paid", cls: "border-sky-500/30 bg-sky-500/15 text-sky-500" };
+  }
+  return { text: "Invoiced, not paid", cls: "border-sky-500/30 bg-sky-500/15 text-sky-500" };
+}
+
+/** One line under the stats saying where the timesheet hours come from, or why there are none. */
+export function TimesheetSourceNote({ auth }: { auth: Authorization }) {
+  const ts = auth.timesheet;
+  const services = ts.services.map(serviceLabel).join(" + ");
+  switch (ts.state) {
+    case "ok":
+      return (
+        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+          Includes {services} hours from the timesheet app ({ts.linkedName}).
+        </p>
+      );
+    case "not_linked":
+      return (
+        <p className="flex items-center gap-1.5 text-[11px] text-amber-500">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          This child isn&apos;t linked to the timesheet app yet, so only hours added by hand are counted.{" "}
+          <Link href="/authorizations?links=1" className="underline">Link children</Link>
+        </p>
+      );
+    case "unavailable":
+      return (
+        <p className="flex items-center gap-1.5 text-[11px] text-amber-500">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          The timesheet app couldn&apos;t be reached just now. Showing hours added by hand only; try again in a minute.
+        </p>
+      );
+    case "no_services":
+      return (
+        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          No timesheet service matches this code. Edit the authorization to choose which timesheet hours count.
+        </p>
+      );
+    case "off":
+      return (
+        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          Not pulling from timesheets for this authorization (hours added by hand only).
+        </p>
+      );
+    default:
+      return null;
+  }
+}
+
+function TimesheetSection({ auth }: { auth: Authorization }) {
+  const t = auth.timesheet.totals;
+  if (!t) return null;
+  return (
+    <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
+      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        From the timesheet app · {auth.timesheet.services.map(serviceLabel).join(" + ")}
+      </p>
+      {t.groups.length === 0 ? (
+        <p className="text-xs text-zinc-500">No timesheet hours for this child in these dates yet.</p>
+      ) : (
+        <ul className="divide-y divide-[var(--glass-border)]">
+          {t.groups.map((g) => {
+            const chip = invoiceChip(g);
+            return (
+              <li key={g.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
+                <span className="w-40 shrink-0 text-zinc-400">
+                  {g.from === g.to ? fmtDay(g.from) : `${fmtDay(g.from).replace(/, \d{4}$/, "")} – ${fmtDay(g.to)}`}
+                </span>
+                <span className="w-32 shrink-0 font-medium text-zinc-200">
+                  {formatHours(g.hours)}
+                  <span className="ml-1 text-xs font-normal text-zinc-500">({formatUnits(hoursToUnits(g.hours, auth.minutesPerUnit))})</span>
+                </span>
+                <span className="w-40 shrink-0">
+                  <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${chip.cls}`}>
+                    {g.invoiceId && <Receipt className="h-3 w-3" />}
+                    {chip.text}
+                  </span>
+                </span>
+                <span className="min-w-[10rem] flex-1 text-zinc-500">
+                  {g.invoiceNumber ? `Invoice ${g.invoiceNumber}` : `${g.days} day${g.days === 1 ? "" : "s"}`}
+                  {g.amount !== null && g.amount > 0 && <> · {formatMoney(g.amount)}</>}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -663,7 +870,7 @@ export function AuthorizationCard({
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
         <Stat label="Authorized" hours={auth.authorizedHours} minutesPerUnit={auth.minutesPerUnit} />
         <Stat label="Used" hours={auth.usedHours} minutesPerUnit={auth.minutesPerUnit} />
         <Stat
@@ -671,6 +878,13 @@ export function AuthorizationCard({
           hours={auth.billedHours}
           minutesPerUnit={auth.minutesPerUnit}
           extra={auth.billedAmount > 0 ? formatMoney(auth.billedAmount) : undefined}
+        />
+        <Stat
+          label="Paid"
+          hours={auth.paidHours}
+          minutesPerUnit={auth.minutesPerUnit}
+          tone={auth.paidHours > 0 ? "text-emerald-500" : undefined}
+          extra={auth.paidAmount > 0 ? formatMoney(auth.paidAmount) : undefined}
         />
         <Stat
           label={remaining < 0 ? "Over by" : "Remaining"}
@@ -692,7 +906,16 @@ export function AuthorizationCard({
               {formatHours(auth.unbilledHours)} used but not billed yet
             </span>
           )}
+          {auth.billedHours - auth.paidHours > 0.004 && auth.timesheet.state === "ok" && (
+            <span className="text-sky-500">
+              {" · "}
+              {formatHours(round2(auth.billedHours - auth.paidHours))} billed, not paid yet
+            </span>
+          )}
         </p>
+        <div className="mt-1">
+          <TimesheetSourceNote auth={auth} />
+        </div>
       </div>
 
       {auth.notes && <p className="mt-3 whitespace-pre-wrap text-xs text-zinc-400">{auth.notes}</p>}
@@ -703,9 +926,10 @@ export function AuthorizationCard({
         className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
       >
         <Clock className="h-3.5 w-3.5" />
-        {open ? "Hide hours used & billed" : `Hours used & billed (${auth.usage.length} ${auth.usage.length === 1 ? "entry" : "entries"})`}
+        {open ? "Hide hours used & billed" : "Hours used & billed"}
         {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
+      {open && <TimesheetSection auth={auth} />}
       {open && <UsageSection clientId={clientId} auth={auth} canEdit={canEdit} onChanged={onChanged} />}
     </div>
   );
@@ -752,7 +976,7 @@ export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; can
           </h3>
           <p className="mt-1 flex items-center gap-1 text-xs text-zinc-500">
             <Info className="h-3.5 w-3.5" />
-            Approved codes and hours per period, with the hours used and what was billed. Entered by hand for now.
+            Approved codes and hours per period. Hours used, billed and paid come from the timesheet app automatically.
           </p>
         </div>
         <div className="flex items-center gap-3">

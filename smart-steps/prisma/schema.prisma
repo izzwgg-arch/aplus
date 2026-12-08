@@ -200,6 +200,8 @@ model Client {
   clientAssessments ClientAssessment[]
   clientReports     ClientReport[]
   authorizations    ClientAuthorization[]
+  // Child's id in the Management platform's timesheets. NULL = match by name, "NONE" = never link.
+  timesheetClientId String?
 }
 
 model ClientAssignment {
@@ -304,6 +306,7 @@ model ClientAuthorization {
   enteredAs       String                     @default("HOURS") // HOURS | UNITS
   minutesPerUnit  Int                        @default(15)
   ratePerUnit     Float? // dollars billed per unit; pre-fills a usage line's billed amount
+  timesheetServices String? // NULL = automatic from CPT code, "NONE" = off, else comma list of timesheet services
   authNumber      String?
   notes           String?
   isActive        Boolean                    @default(true)

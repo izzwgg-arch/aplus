@@ -1,22 +1,26 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { auditLog } from "@/lib/auditLogger";
-import { badRequest, guard, parseAuthorizationBody, serializeAuthorization } from "@/lib/authorizationApi";
+import { attachTimesheetUsage, badRequest, guard, parseAuthorizationBody, serializeAuthorization } from "@/lib/authorizationApi";
 
 type Params = { params: Promise<{ clientId: string }> };
 
-/** All of a client's authorizations (active and inactive) with their usage lines. */
+/** All of a client's authorizations (active and inactive) with their usage lines and timesheet hours. */
 export async function GET(_req: Request, { params }: Params) {
   const g = await guard("view");
   if (g.denied) return g.denied;
   const { clientId } = await params;
 
-  const rows = await prisma.clientAuthorization.findMany({
-    where: { clientId },
-    include: { usage: true },
-    orderBy: [{ isActive: "desc" }, { endDate: "desc" }],
-  });
-  return NextResponse.json(rows.map(serializeAuthorization));
+  const [rows, client] = await Promise.all([
+    prisma.clientAuthorization.findMany({
+      where: { clientId },
+      include: { usage: true },
+      orderBy: [{ isActive: "desc" }, { endDate: "desc" }],
+    }),
+    prisma.client.findUnique({ where: { id: clientId }, select: { id: true, name: true, timesheetClientId: true } }),
+  ]);
+  const list = rows.map(serializeAuthorization);
+  return NextResponse.json(client ? await attachTimesheetUsage(list, [client]) : list);
 }
 
 export async function POST(req: Request, { params }: Params) {

@@ -43,7 +43,8 @@ export type AuditAction =
   | "UPDATE_AUTHORIZATION"
   | "ADD_AUTHORIZATION_USAGE"
   | "UPDATE_AUTHORIZATION_USAGE"
-  | "DELETE_AUTHORIZATION_USAGE";
+  | "DELETE_AUTHORIZATION_USAGE"
+  | "UPDATE_TIMESHEET_LINK";
 
 export async function auditLog(
   userId: string,

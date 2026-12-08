@@ -2331,7 +2331,7 @@ platform (Smart-steps repo, kept there), then scoped for A+ Scheduling; asked
 with all three apps side by side, the user said **"the ABA section" = this
 Tracker**, with hours used **typed in by hand for now** ("first do it and I'll
 fix after I see it"). Uploading a timesheet or pulling hours from session
-notes / the Management platform's timesheets is a later step, not built.
+notes / the Management platform's timesheets was the later step — built 2026-12-08, see below.
 
 - **Tab:** client page -> **Authorizations** (`?tab=authorizations`,
   `_components/AuthorizationsTab.tsx`). Each card: service type + CPT code
@@ -2395,6 +2395,60 @@ still at `8414378`); it went live together with this.
   migration twice = schema (`migrate diff` empty); billed / unbilled /
   edit-to-billed, rate suggestion, bad amount / bad date 400s, the clinic-wide
   list, all in the running app.
+
+**Hours, billing and payments come from the timesheet app (2026-12-08).**
+Asked as "do the hours from the smartstepsapp where we do all the timesheets
+and everything that was or wasn't paid ... take the info automatically". The
+Management platform (other repo, other server) is the source because its
+timesheets are complete; Tracker sessions are not (several children have
+hundreds of timesheet lines and zero Tracker sessions).
+
+- **Feed:** the Management platform serves
+  `GET /api/public/tracker/timesheet-usage?from&to[&clientIds]` (Smart-steps
+  repo `f80be57`): hours per (child, service day, service type, invoice) plus
+  each invoice's number / status / last payment date and the child list. No
+  signatures, notes or provider names. Protected by a shared bearer token:
+  `TRACKER_API_TOKEN` in `/var/www/aplus-center/.env` there =
+  `TIMESHEET_API_TOKEN` in `/var/www/aplus2/smart-steps/.env.local` here, with
+  `TIMESHEET_API_URL=https://app.smartstepsabapc.org`. Never print the token;
+  copy it server-to-server through a pipe. `.env.local` backup before the edit:
+  `/root/env.local.before-timesheet-*`.
+- **Tracker side:** `src/lib/timesheetFeed.ts` (server-only fetch, 5-min
+  in-memory cache, 10 s timeout, never throws) and `src/lib/timesheetUsage.ts`
+  (pure: service mapping, name matching, totals; tests in
+  `timesheetUsage.test.ts`). `attachTimesheetUsage()` in `authorizationApi.ts`
+  runs in both GET list routes. **Used** = hand-entered lines + every timesheet
+  line in the period for the authorization's services; **Billed** = hand lines
+  marked billed + timesheet lines on a live invoice (any status but VOID,
+  not deleted); **Paid** = lines on an invoice with status `PAID` (partly paid
+  is billed, not paid). Response carries `manual` (hand-only totals) and
+  `timesheet` (`state`: ok / not_linked / off / no_services / unavailable /
+  not_configured, plus groups per invoice, and per month for not-invoiced).
+  If the feed is down, cards say so and show hand-entered hours only.
+- **Which services count** (`ClientAuthorization.timesheetServices`, NULL =
+  automatic): 97153 → DirectCare, 97155 → Supervision (RBT "SV" lines AND BCBA
+  supervision lines), 97156 → ParentTraining, 97151 → Assessment +
+  TreatmentPlanning, 97152 → Assessment, group codes → none; without a code,
+  from the service-type text. Overridable per authorization in the form
+  ("Hours from the timesheet app"); "NONE" = off. BCBA lines with no written
+  type ("Unknown", ~2 hrs per child) never count.
+- **Child link** (`Client.timesheetClientId`, NULL = exact-name match, "NONE"
+  = not in the timesheet app): exact names (case, spacing, word order ignored)
+  link themselves; the rest are linked once in the **Timesheet app link**
+  panel on `/authorizations` (`GET/PATCH /api/authorizations/timesheet-links`,
+  audit `UPDATE_TIMESHEET_LINK`), which suggests near-miss spellings. At
+  deploy, five active children were spelled differently in the two apps (one
+  of them inactive in the timesheet app) and need that click.
+- Migration `20261208100000_timesheet_link` (two nullable columns,
+  idempotent). Verified locally: old schema + migration twice = schema;
+  against the LIVE feed one child's Jun-Dec direct-therapy hours (556.75)
+  and supervision (32 SV + 33 BCBA = 65) match the Management DB to the
+  quarter hour; confirming a near-miss link pulled that child's hours in at
+  once; a Dec-May period showed its one paid invoice as Paid (with date) and
+  the rest as invoiced.
+- **Payments:** in the Management DB nearly every invoice since June is
+  DRAFT and the last payment was entered 2026-10-14, so Paid reads ~$0 for
+  recent periods until payments are recorded there.
 
 Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 `/api/clients/...` without the `/smart-steps` prefix (and its route only

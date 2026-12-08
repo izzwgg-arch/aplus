@@ -19,9 +19,12 @@ import {
   parseMoney,
   storedToDateOnly,
   toHours,
+  round2,
   usageTotals,
   type AmountUnit,
 } from "@/lib/authorizations";
+import { normalizeServiceChoice, resolveLink, servicesFor, timesheetTotals, type TimesheetTotals } from "@/lib/timesheetUsage";
+import { getTimesheetFeed } from "@/lib/timesheetFeed";
 
 export const VIEW_PERMISSION = "smartsteps.clients.view.all";
 export const EDIT_PERMISSION = "smartsteps.clients.edit.all";
@@ -63,6 +66,7 @@ export type AuthorizationInput = {
   authNumber: string | null;
   notes: string | null;
   isActive: boolean;
+  timesheetServices: string | null;
 };
 
 /** Validates a full authorization form (create, or edit with every field). */
@@ -86,6 +90,7 @@ export function parseAuthorizationBody(body: Record<string, unknown>): Authoriza
     authNumber: optionalText(body.authNumber, 80),
     notes: optionalText(body.notes),
     isActive: body.isActive === undefined ? true : body.isActive !== false,
+    timesheetServices: normalizeServiceChoice(body.timesheetServices),
   };
 }
 
@@ -131,8 +136,24 @@ export function parseUsageBody(body: Record<string, unknown>, minutesPerUnit: nu
 
 type AuthWithUsage = ClientAuthorization & { usage: ClientAuthorizationUsage[] };
 
+export type TimesheetState = "ok" | "not_linked" | "off" | "no_services" | "unavailable" | "not_configured";
+
+export type AuthorizationTimesheet = {
+  state: TimesheetState;
+  services: string[];
+  automatic: boolean;
+  linkedName: string | null;
+  linkedHow: "manual" | "name" | null;
+  totals: TimesheetTotals | null;
+};
+
+/**
+ * One authorization for the API. Totals start as the hand-entered lines only;
+ * attachTimesheetUsage() adds the timesheet app's hours on top.
+ */
 export function serializeAuthorization(a: AuthWithUsage) {
   const totals = usageTotals(a.usage);
+  const { services, automatic } = servicesFor(a);
   return {
     id: a.id,
     clientId: a.clientId,
@@ -147,7 +168,19 @@ export function serializeAuthorization(a: AuthWithUsage) {
     authNumber: a.authNumber,
     notes: a.notes,
     isActive: a.isActive,
+    timesheetServices: a.timesheetServices,
     ...totals,
+    paidHours: 0,
+    paidAmount: 0,
+    manual: totals,
+    timesheet: {
+      state: "not_configured",
+      services,
+      automatic,
+      linkedName: null,
+      linkedHow: null,
+      totals: null,
+    } as AuthorizationTimesheet,
     usage: [...a.usage]
       .sort((x, y) => y.date.getTime() - x.date.getTime() || y.createdAt.getTime() - x.createdAt.getTime())
       .map((u) => ({
@@ -166,3 +199,66 @@ export function serializeAuthorization(a: AuthWithUsage) {
 }
 
 export type SerializedAuthorization = ReturnType<typeof serializeAuthorization>;
+
+type ChildForLink = { id: string; name: string; timesheetClientId: string | null };
+
+/**
+ * Adds hours from the Management platform's timesheets to each authorization:
+ * used (every timesheet line in the period for the authorization's services),
+ * billed (lines on a live invoice) and paid (lines on a PAID invoice). Combined
+ * totals = hand-entered lines + timesheet lines. Never throws: if the
+ * timesheet app cannot be reached, each authorization says so and keeps its
+ * hand-entered totals.
+ */
+export async function attachTimesheetUsage<T extends SerializedAuthorization>(
+  list: T[],
+  children: ChildForLink[],
+): Promise<T[]> {
+  if (list.length === 0) return list;
+  const from = list.reduce((m, a) => (a.startDate < m ? a.startDate : m), list[0].startDate);
+  const to = list.reduce((m, a) => (a.endDate > m ? a.endDate : m), list[0].endDate);
+
+  // First call: the window with every child (cached), so links can be
+  // resolved against the timesheet app's own client list.
+  const result = await getTimesheetFeed(from, to);
+  if (!result.ok) {
+    return list.map((a) => ({ ...a, timesheet: { ...a.timesheet, state: result.reason } }));
+  }
+  const { feed } = result;
+  const byChild = new Map(children.map((c) => [c.id, resolveLink(c, feed.clients)]));
+
+  return list.map((a) => {
+    const link = byChild.get(a.clientId) ?? { client: null, how: null };
+    const base = a.timesheet;
+    if (base.services.length === 0) {
+      return { ...a, timesheet: { ...base, state: base.automatic ? "no_services" : "off" } as AuthorizationTimesheet };
+    }
+    if (!link.client) {
+      return { ...a, timesheet: { ...base, state: "not_linked" } as AuthorizationTimesheet };
+    }
+    const ts = timesheetTotals(feed.rows, feed.invoices, {
+      timesheetClientId: link.client.id,
+      services: base.services,
+      startDate: a.startDate,
+      endDate: a.endDate,
+    });
+    const usedHours = round2(a.manual.usedHours + ts.usedHours);
+    const billedHours = round2(a.manual.billedHours + ts.invoicedHours);
+    return {
+      ...a,
+      usedHours,
+      billedHours,
+      unbilledHours: round2(usedHours - billedHours),
+      billedAmount: round2(a.manual.billedAmount + ts.invoicedAmount),
+      paidHours: ts.paidHours,
+      paidAmount: ts.paidAmount,
+      timesheet: {
+        ...base,
+        state: "ok",
+        linkedName: link.client.name,
+        linkedHow: link.how === "manual" || link.how === "name" ? link.how : null,
+        totals: ts,
+      } as AuthorizationTimesheet,
+    };
+  });
+}
