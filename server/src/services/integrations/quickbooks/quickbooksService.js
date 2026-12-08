@@ -214,77 +214,68 @@ export async function disconnectQuickbooks() {
   });
 }
 
+/**
+ * Find an EXISTING QuickBooks customer for an app client by name, never creating one.
+ * Tries the exact name, the reversed word order (the app stores "Last First",
+ * QuickBooks often holds "First Last"), then case variations. Returns the QB
+ * Customer object or null.
+ */
+async function findQBCustomerByName(client, account, ctx = {}) {
+  const c = qbCtx(ctx);
+  const name = String(client.fullName || "").trim();
+  if (!name) return null;
+  const lookup = async (displayName, feature) => {
+    const q = encodeURIComponent(`SELECT * FROM Customer WHERE DisplayName = '${displayName.replace(/'/g, "\\'")}'`);
+    const data = await qbAccountingApiRequest({
+      path: `/query?query=${q}&minorversion=65`,
+      method: "GET",
+      account,
+      feature,
+      triggerType: c.triggerType,
+      userId: c.userId,
+      bypassCache: !!ctx.bypassCache
+    }).catch(() => null);
+    return data?.QueryResponse?.Customer?.[0] || null;
+  };
+
+  const exact = await lookup(name, "customer_query");
+  if (exact) return exact;
+
+  const reversedName = name.toLowerCase().split(/\s+/).reverse().join(" ");
+  const reversed = await lookup(reversedName, "customer_query_alt");
+  if (reversed) {
+    console.error(`[QB DEBUG] Found customer with reversed name: "${reversed.DisplayName}" (ID: ${reversed.Id})`);
+    return reversed;
+  }
+
+  const caseVariations = [
+    name.toUpperCase(),
+    name.toLowerCase(),
+    name.charAt(0).toUpperCase() + name.slice(1).toLowerCase()
+  ];
+  for (const variation of caseVariations) {
+    if (variation === name || variation === reversedName) continue; // already tried
+    const hit = await lookup(variation, "customer_query_case");
+    if (hit) {
+      console.error(`[QB DEBUG] Found customer with variation: "${hit.DisplayName}" (ID: ${hit.Id})`);
+      return hit;
+    }
+  }
+  return null;
+}
+
 async function ensureQBCustomer(client, account, ctx = {}) {
   const c = qbCtx(ctx);
   if (client.quickbooksCustomerId) {
     return client.quickbooksCustomerId;
   }
 
-  try {
-    // Try exact match first
-    let query = encodeURIComponent(`SELECT * FROM Customer WHERE DisplayName = '${client.fullName.replace(/'/g, "\\'")}'`);
-    let data = await qbAccountingApiRequest({
-      path: `/query?query=${query}&minorversion=65`,
-      method: "GET",
-      account,
-      feature: "customer_query",
-      triggerType: c.triggerType,
-      userId: c.userId
-    }).catch(() => null);
-
-    let existing = data?.QueryResponse?.Customer?.[0];
-    if (existing) {
-      await prisma.client.update({ where: { id: client.id }, data: { quickbooksCustomerId: existing.Id } }).catch(() => {});
-      return existing.Id;
-    }
-
-    // If not found, try alternative name order (reversed) first
-    const nameParts = client.fullName.toLowerCase().trim().split(/\s+/);
-    const reversedName = nameParts.reverse().join(" ");
-    let altQuery = encodeURIComponent(`SELECT * FROM Customer WHERE DisplayName = '${reversedName.replace(/'/g, "\\'")}'`);
-    let altData = await qbAccountingApiRequest({
-      path: `/query?query=${altQuery}&minorversion=65`,
-      method: "GET",
-      account,
-      feature: "customer_query_alt",
-      triggerType: c.triggerType,
-      userId: c.userId
-    }).catch(() => null);
-    let altExisting = altData?.QueryResponse?.Customer?.[0];
-    if (altExisting) {
-      console.error(`[QB DEBUG] Found customer with reversed name: "${altExisting.DisplayName}" (ID: ${altExisting.Id})`);
-      await prisma.client.update({ where: { id: client.id }, data: { quickbooksCustomerId: altExisting.Id } }).catch(() => {});
-      return altExisting.Id;
-    }
-
-    // Last resort: try case variations
-    const caseVariations = [
-      client.fullName.toUpperCase(),
-      client.fullName.toLowerCase(),
-      client.fullName.charAt(0).toUpperCase() + client.fullName.slice(1).toLowerCase()
-    ];
-    for (const variation of caseVariations) {
-      if (variation === client.fullName) continue; // skip already tried
-      let caseQuery = encodeURIComponent(`SELECT * FROM Customer WHERE DisplayName = '${variation.replace(/'/g, "\\'")}'`);
-      let caseData = await qbAccountingApiRequest({
-        path: `/query?query=${caseQuery}&minorversion=65`,
-        method: "GET",
-        account,
-        feature: "customer_query_case",
-        triggerType: c.triggerType,
-        userId: c.userId
-      }).catch(() => null);
-      let caseExisting = caseData?.QueryResponse?.Customer?.[0];
-      if (caseExisting) {
-        console.error(`[QB DEBUG] Found customer with variation: "${caseExisting.DisplayName}" (ID: ${caseExisting.Id})`);
-        await prisma.client.update({ where: { id: client.id }, data: { quickbooksCustomerId: caseExisting.Id } }).catch(() => {});
-        return caseExisting.Id;
-      }
-    }
-    console.error(`[QB DEBUG] Customer not found for: "${client.fullName}" - will create new`);
-  } catch (err) {
-    // Fall through to create new customer
+  const existing = await findQBCustomerByName(client, account, c).catch(() => null);
+  if (existing?.Id) {
+    await prisma.client.update({ where: { id: client.id }, data: { quickbooksCustomerId: existing.Id } }).catch(() => {});
+    return existing.Id;
   }
+  console.error(`[QB DEBUG] Customer not found for: "${client.fullName}" - will create new`);
 
   const payload = {
     DisplayName: client.fullName,
@@ -745,4 +736,184 @@ function buildQBInvoicePayload(invoice, qbCustomerId, qbInvoiceId, syncToken) {
   }
 
   return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Client balance — READ-ONLY view of what QuickBooks says a client owes / has
+// in credit. Never creates or changes anything in QuickBooks.
+// ---------------------------------------------------------------------------
+
+const BALANCE_CACHE_TTL_MS = 5 * 60 * 1000;
+const balanceCache = new Map(); // clientId -> { at, data }
+
+const cents = (v) => Math.round(Number(v || 0) * 100) / 100;
+
+function balanceErrorState(err) {
+  if (err?.status === 429 || err?.qbBlocked?.startsWith?.("rate_limit")) {
+    return { state: "busy", message: "QuickBooks is busy right now. Try Refresh in a minute." };
+  }
+  if (err?.status === 401) {
+    return { state: "error", message: "The QuickBooks connection needs to be renewed (Settings → Integrations)." };
+  }
+  return { state: "error", message: err?.message || "Could not read from QuickBooks." };
+}
+
+async function qbQueryAll(account, c, feature, sql) {
+  const q = encodeURIComponent(sql);
+  const data = await qbAccountingApiRequest({
+    path: `/query?query=${q}&minorversion=65`,
+    method: "GET",
+    account,
+    feature,
+    triggerType: c.triggerType,
+    userId: c.userId,
+    bypassCache: true
+  });
+  return data?.QueryResponse || {};
+}
+
+/**
+ * What QuickBooks says about one client: the customer's balance, its open
+ * invoices, and any credit (unapplied payments + credit memos with credit left).
+ * Cached per client for BALANCE_CACHE_TTL_MS; `refresh` skips the cache.
+ *
+ * Result `state`: ok | not_connected | not_found | busy | error.
+ */
+export async function getQuickbooksClientBalance(clientId, ctx = {}, { refresh = false } = {}) {
+  const c = qbCtx(ctx);
+  const cached = balanceCache.get(clientId);
+  if (!refresh && cached && Date.now() - cached.at < BALANCE_CACHE_TTL_MS) {
+    return { ...cached.data, cached: true };
+  }
+
+  const account = await getIntegrationAccount("QUICKBOOKS");
+  if (!account?.isEnabled || !account?.realmId) {
+    return { state: "not_connected", message: "QuickBooks is not connected." };
+  }
+
+  const client = await prisma.client.findUnique({
+    where: { id: clientId },
+    select: { id: true, fullName: true, quickbooksCustomerId: true }
+  });
+  if (!client) {
+    const err = new Error("Client not found");
+    err.status = 404;
+    throw err;
+  }
+
+  let customer = null;
+  let linkedBy = "saved";
+  try {
+    if (client.quickbooksCustomerId) {
+      const res = await qbAccountingApiRequest({
+        path: `/customer/${encodeURIComponent(client.quickbooksCustomerId)}?minorversion=65`,
+        method: "GET",
+        account,
+        feature: "customer_read",
+        triggerType: c.triggerType,
+        userId: c.userId,
+        bypassCache: true
+      });
+      customer = res?.Customer || null;
+      if (!customer) {
+        return {
+          state: "error",
+          message: `This client is linked to QuickBooks customer #${client.quickbooksCustomerId}, but QuickBooks could not find it.`
+        };
+      }
+    } else {
+      linkedBy = "name";
+      customer = await findQBCustomerByName(client, account, { ...c, bypassCache: true });
+      if (!customer) {
+        const data = {
+          state: "not_found",
+          message: `No QuickBooks customer named "${client.fullName}" was found.`,
+          fetchedAt: new Date().toISOString()
+        };
+        balanceCache.set(clientId, { at: Date.now(), data });
+        return { ...data, cached: false };
+      }
+      // Same link ensureQBCustomer() would save on this client's next invoice sync.
+      await prisma.client.update({ where: { id: client.id }, data: { quickbooksCustomerId: customer.Id } }).catch(() => {});
+    }
+  } catch (err) {
+    if (err?.status === 400 && client.quickbooksCustomerId) {
+      return {
+        state: "error",
+        message: `This client is linked to QuickBooks customer #${client.quickbooksCustomerId}, but QuickBooks could not find it.`
+      };
+    }
+    return balanceErrorState(err);
+  }
+
+  const custId = String(customer.Id).replace(/'/g, "");
+  let invoices;
+  let memos;
+  let payments;
+  try {
+    [invoices, memos, payments] = await Promise.all([
+      qbQueryAll(account, c, "balance_invoice_query",
+        `SELECT * FROM Invoice WHERE CustomerRef = '${custId}' ORDERBY TxnDate DESC MAXRESULTS 1000`),
+      qbQueryAll(account, c, "balance_credit_query",
+        `SELECT * FROM CreditMemo WHERE CustomerRef = '${custId}' ORDERBY TxnDate DESC MAXRESULTS 1000`),
+      qbQueryAll(account, c, "balance_payment_query",
+        `SELECT * FROM Payment WHERE CustomerRef = '${custId}' ORDERBY TxnDate DESC MAXRESULTS 1000`)
+    ]);
+  } catch (err) {
+    return balanceErrorState(err);
+  }
+
+  const openInvoices = (invoices.Invoice || [])
+    .filter((inv) => cents(inv.Balance) > 0)
+    .map((inv) => ({
+      id: inv.Id,
+      docNumber: inv.DocNumber || null,
+      date: inv.TxnDate || null,
+      dueDate: inv.DueDate || null,
+      total: cents(inv.TotalAmt),
+      balance: cents(inv.Balance)
+    }));
+
+  const credits = [
+    ...(memos.CreditMemo || [])
+      .filter((m) => cents(m.RemainingCredit) > 0)
+      .map((m) => ({
+        kind: "credit_memo",
+        id: m.Id,
+        docNumber: m.DocNumber || null,
+        date: m.TxnDate || null,
+        total: cents(m.TotalAmt),
+        remaining: cents(m.RemainingCredit)
+      })),
+    ...(payments.Payment || [])
+      .filter((p) => cents(p.UnappliedAmt) > 0)
+      .map((p) => ({
+        kind: "unapplied_payment",
+        id: p.Id,
+        docNumber: p.PaymentRefNum || null,
+        date: p.TxnDate || null,
+        total: cents(p.TotalAmt),
+        remaining: cents(p.UnappliedAmt)
+      }))
+  ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+
+  const data = {
+    state: "ok",
+    customer: {
+      id: customer.Id,
+      name: customer.DisplayName || null,
+      active: customer.Active !== false
+    },
+    linkedBy,
+    // QuickBooks' own net figure: open invoices minus unused credit.
+    balance: cents(customer.Balance),
+    openTotal: cents(openInvoices.reduce((s, i) => s + i.balance, 0)),
+    creditTotal: cents(credits.reduce((s, x) => s + x.remaining, 0)),
+    openInvoices,
+    credits,
+    truncated: [invoices.Invoice, memos.CreditMemo, payments.Payment].some((rows) => (rows?.length || 0) >= 1000),
+    fetchedAt: new Date().toISOString()
+  };
+  balanceCache.set(clientId, { at: Date.now(), data });
+  return { ...data, cached: false };
 }

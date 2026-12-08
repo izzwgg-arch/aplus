@@ -80,6 +80,7 @@ The server process runs as PM2 app `aba-app` and serves:
 - `POST /api/auth/reset-password`
 - `GET/POST/PUT /api/clients`
 - `POST /api/clients/:id/documents`
+- `GET /api/clients/:id/quickbooks-balance` (read-only: the client's open balance, open invoices and unused credit from QuickBooks; `?refresh=1` skips the 5-minute cache; needs `aplus.billing.view_invoices`)
 - `GET/POST/PUT/DELETE /api/appointments`
 - `POST /api/appointments/:id/cancel`
 - `POST /api/reports/upload/:token`

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import api from "../../lib/api";
 import { useToast } from "../../context/ToastContext";
 import ClientFilesTab from "./ClientFilesTab";
+import { QuickBooksBalanceBadge, QuickBooksBalanceCard } from "../../components/payments/QuickBooksBalance";
 
 // Tab configuration
 const TABS = [
@@ -178,6 +179,12 @@ export default function ClientDetailPage() {
     };
   }, [client]);
 
+  // The app's own invoices, for comparison with what QuickBooks reports.
+  const appOpenInvoices = useMemo(() => {
+    const open = (client?.invoices || []).filter((i) => i.status !== "VOID" && Number(i.balanceDue || 0) > 0.005);
+    return { count: open.length, total: open.reduce((s, i) => s + Number(i.balanceDue || 0), 0) };
+  }, [client]);
+
   const handleDelete = async () => {
     if (!window.confirm(`Permanently delete "${client?.fullName}"?\n\nThis removes all appointments, invoices, files, and records. This cannot be undone.`)) return;
     try {
@@ -304,6 +311,7 @@ export default function ClientDetailPage() {
                 {fmtMoney(paymentSummary.paid)} paid
               </div>
             )}
+            <QuickBooksBalanceBadge clientId={client.id} />
           </div>
         </div>
 
@@ -394,6 +402,8 @@ export default function ClientDetailPage() {
               </div>
             ))}
           </div>
+
+          <QuickBooksBalanceCard clientId={client.id} appOpenTotal={appOpenInvoices.total} appOpenCount={appOpenInvoices.count} />
         </div>
       )}
 
@@ -422,6 +432,8 @@ export default function ClientDetailPage() {
       )}
 
       {activeTab === "invoices" && (
+        <div className="space-y-4">
+        <QuickBooksBalanceCard clientId={client.id} appOpenTotal={appOpenInvoices.total} appOpenCount={appOpenInvoices.count} />
         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           <div className="border-b border-slate-100 px-6 py-4">
             <h2 className="text-sm font-semibold text-slate-900">Invoices</h2>
@@ -444,6 +456,7 @@ export default function ClientDetailPage() {
           ) : (
             <div className="px-6 py-14 text-center text-sm text-slate-400">No invoices on record.</div>
           )}
+        </div>
         </div>
       )}
 

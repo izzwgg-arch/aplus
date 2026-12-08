@@ -1911,6 +1911,58 @@ exist in this QB company, and QB accepts `Qty` + `UnitPrice` alone.
 `[QB DEBUG]` lines in `quickbooksService.js` print to `aba-app-error-0.log`
 and were left in deliberately for the next lookup mystery.
 
+## A+ Scheduling shows each client's QuickBooks balance (2026-12-08)
+
+Asked as "see if a client has an open balance, credit etc. from QuickBooks".
+READ-ONLY: nothing is ever created or changed in QuickBooks by this feature.
+
+- **`GET /api/clients/:id/quickbooks-balance`** (`client.routes.js`, gated on
+  `aplus.billing.view_invoices`) -> `getQuickbooksClientBalance()` in
+  `quickbooksService.js`. It reads the QB Customer (`Balance` = QuickBooks' own
+  net figure) plus three queries for that customer: Invoices with `Balance > 0`,
+  CreditMemos with `RemainingCredit > 0`, Payments with `UnappliedAmt > 0`.
+  Verified on live data 2026-12-08: open invoices - credit == Customer.Balance
+  for every client tested, including one with an unapplied payment.
+- Result `state`: `ok` | `not_connected` | `not_found` | `busy` (rate limit) |
+  `error`. Cached 5 min per client in memory; `?refresh=1` skips it. A lookup
+  costs 4 QB calls (up to 3 more for an unlinked client), against the
+  40/min, 800/hr limits in `quickbooksApiClient.js`.
+- **Unlinked clients** (`Client.quickbooksCustomerId` null — ~1,980 of 2,146
+  at the time) are matched by name through `findQBCustomerByName()` (exact,
+  reversed word order, case variants), the same finder `ensureQBCustomer()`
+  now uses, and the link is saved — exactly what the next invoice sync would
+  have done. It NEVER creates a customer. ~720 unlinked clients matched by
+  name on 2026-12-08; the rest show "Not found in QuickBooks".
+- **UI** (`client/src/components/payments/QuickBooksBalance.jsx`): a
+  "QuickBooks balance" card on the client page's Overview and Invoices tabs
+  (balance, open invoices, unused credit, the lists, Refresh, and the app's own
+  still-due total for comparison — the two can differ, QuickBooks also counts
+  what was entered directly there); an "Owes $X" / "Credit $X" / "Paid up"
+  chip in the client header; and a "Balance (QuickBooks)" row in the
+  appointment details drawer's Client card. Requests are shared per client
+  in the browser, so the chip and card make one call. Hidden for staff
+  without `aplus.billing.view_invoices`.
+
+**Fixed along the way: five QuickBooks feature labels were never registered.**
+`qbAccountingApiRequest()` rejects any `feature` not in `QB_FEATURES`, and the
+callers swallowed the rejection:
+
+- `customer_query_alt` / `customer_query_case` — the reversed-name and
+  case-variant lookups in `ensureQBCustomer()` NEVER ran, so a client stored
+  "Last First" whose QB customer is "First Last" got a DUPLICATE customer
+  created on invoice sync. (The 2026-10-15 entry below says the reversed
+  lookup matched; it could not have.)
+- `payment_read` / `payment_update` — `updatePaymentInQuickbooks()` (payment
+  edits) failed its read and fell through to `syncPaymentToQuickbooks()`,
+  which returns early for an already-synced payment — so an EDITED payment's
+  new amount/date silently never reached QuickBooks. Edits made from now on
+  update the QB payment; past edits were not back-filled.
+
+**When adding a QB call, add its feature label to `QB_FEATURES`** (and to
+`SAFE_MODE_FEATURES` if it is safe). `QuickBooksApiCallLog` is also not in
+the deployed Prisma client, so every QB call logs "QuickBooks audit log insert
+failed" to the error log — harmless, pre-existing, not changed.
+
 ## Tracker goals listed TWICE in session data entry (fixed 2026-10-20)
 
 Reported for client Libby Weiner: goals appeared twice when entering session

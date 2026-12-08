@@ -7,7 +7,7 @@ import { upload } from "../middleware/upload.js";
 import { encryptText, decryptText } from "../utils/crypto.js";
 import { getOrCreateClinicSettings } from "../services/settingsService.js";
 import { writeAuditLog } from "../services/auditLogService.js";
-import { syncClientToQuickbooks } from "../services/integrations/quickbooks/quickbooksService.js";
+import { syncClientToQuickbooks, getQuickbooksClientBalance } from "../services/integrations/quickbooks/quickbooksService.js";
 import { ensureClientDefaultFolders } from "../services/documentRootsService.js";
 import { buildClientSearchWhere } from "../services/clientSearch.js";
 
@@ -714,6 +714,22 @@ router.post("/:id/documents", requirePermission("aplus.client_files.upload"), up
     detailsJson: { documentId: doc.id, fileName: doc.fileName }
   });
   return res.status(201).json(doc);
+});
+
+// Read-only: what QuickBooks says this client owes / has in credit.
+// ?refresh=1 skips the 5-minute cache. Never writes to QuickBooks.
+router.get("/:id/quickbooks-balance", requirePermission("aplus.billing.view_invoices"), async (req, res) => {
+  try {
+    const refresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const result = await getQuickbooksClientBalance(
+      req.params.id,
+      { userId: req.user?.id, triggerType: "user" },
+      { refresh }
+    );
+    return res.json(result);
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message || "Could not read QuickBooks balance" });
+  }
 });
 
 router.post("/:id/sync/quickbooks", requirePermission("aplus.quickbooks.trigger_sync"), async (req, res) => {

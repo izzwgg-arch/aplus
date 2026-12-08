@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../lib/api";
 import SolaPaymentModal from "../../components/payments/SolaPaymentModal.jsx";
+import { QuickBooksBalanceBadge, useQuickbooksBalance } from "../../components/payments/QuickBooksBalance.jsx";
 
 /* ─── Minimal color system (mirrors AppointmentsPage) ──────────────────────── */
 const EVENT_COLORS = [
@@ -210,6 +211,9 @@ function DetailsTab({ appt }) {
           <Field label="Email"   value={appt.client?.email   || "—"} fullWidth />
           {appt.client?.address && (
             <Field label="Address" value={appt.client.address} fullWidth />
+          )}
+          {(appt.clientId || appt.client?.id) && (
+            <QuickBooksBalanceField clientId={appt.clientId || appt.client?.id} />
           )}
         </div>
       </InfoCard>
@@ -1070,6 +1074,18 @@ const TABS = [
   { id: "history",  label: "History"  },
   { id: "payments", label: "Payments" },
 ];
+
+/** "Balance (QuickBooks)" row; hidden for staff who cannot see invoices. */
+function QuickBooksBalanceField({ clientId }) {
+  const { allowed, data, loading } = useQuickbooksBalance(clientId);
+  if (!allowed) return null;
+  let value;
+  if (loading && !data) value = <span className="text-slate-400">Checking…</span>;
+  else if (!data) value = "—";
+  else if (data.state === "ok") value = <QuickBooksBalanceBadge clientId={clientId} />;
+  else value = <span className="text-slate-400">{data.state === "not_found" ? "Not found in QuickBooks" : "Not available"}</span>;
+  return <Field label="Balance (QuickBooks)" value={value} fullWidth />;
+}
 
 export default function AppointmentDetailsModal({
   appointmentId,

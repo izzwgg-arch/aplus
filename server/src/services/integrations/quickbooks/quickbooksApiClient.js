@@ -23,11 +23,23 @@ export const QB_FEATURES = new Set([
   "companyinfo_read",
   "oauth_companyinfo",
   "customer_query",
+  // Fallback name lookups in ensureQBCustomer(). Until 2026-12-08 these three
+  // labels (and payment_read / payment_update) were missing here, so every such
+  // call was rejected as an unknown feature and silently swallowed.
+  "customer_query_alt",
+  "customer_query_case",
   "customer_create",
+  "customer_read",
   "invoice_read",
   "invoice_create",
   "invoice_update",
-  "payment_create"
+  "payment_create",
+  "payment_read",
+  "payment_update",
+  // Read-only lookups behind the client's QuickBooks balance view.
+  "balance_invoice_query",
+  "balance_credit_query",
+  "balance_payment_query"
 ]);
 
 const SAFE_MODE_FEATURES = new Set([
@@ -35,8 +47,16 @@ const SAFE_MODE_FEATURES = new Set([
   "invoice_create",
   "invoice_update",
   "payment_create",
+  "payment_read",
+  "payment_update",
   "customer_query",
+  "customer_query_alt",
+  "customer_query_case",
   "customer_create",
+  "customer_read",
+  "balance_invoice_query",
+  "balance_credit_query",
+  "balance_payment_query",
   "oauth_companyinfo"
 ]);
 
