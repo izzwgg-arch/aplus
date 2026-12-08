@@ -409,11 +409,16 @@ The treatment-hours section of a generated assessment
 (`buildServiceRecommendationsHtml()` in `reportGenerationUtils.ts`) now carries
 the CPT code for each service: a **CPT Code** column in the recommendations
 table, and the code in parentheses on every label of the hours-per-week
-summary table. `SERVICE_CPT_CODES` is the one map: 1:1 direct care 97153,
-BCBA direct care + supervision 97155, social skills group 97154, treatment
-planning + re-assessment 97151, parent training 97156. The default template
-seed (`api/report-templates/route.ts`) and the editor's "Treatment Hrs"
-insert-table preset gained the same column. Existing reports are snapshots:
+summary table. `CPT_SERVICES` is the one map, and each service is WORDED as
+its CPT descriptor with the clinic's own name in parentheses (user request,
+same day): 97153 "Adaptive Behavior Treatment by Protocol (1:1 RBT, Home/Office
+| School)", 97155 "Adaptive Behavior Treatment with Protocol Modification (BCBA
+Direct | Supervision)", 97154 "Group Adaptive Behavior Treatment by Protocol
+(Social Skills Group)", 97151 "Behavior Identification Assessment (Treatment
+Planning | Re-assessment)", 97156 "Family Adaptive Behavior Treatment Guidance
+(Parent Training)". The default template seed (`api/report-templates/route.ts`)
+uses the same wording, and the editor's "Treatment Hrs" insert-table preset
+gained the column. Existing reports are snapshots:
 they show the codes only after "Update from data" (which overwrites hours
 typed into that section, after a confirm) or when a new report is generated.
 

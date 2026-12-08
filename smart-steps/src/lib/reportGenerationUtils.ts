@@ -1216,30 +1216,29 @@ export function buildDischargeCriteriaHtml(clientName: string): string {
 }
 
 /**
- * CPT code billed for each recommended service. Standard ABA codes; a payer that
+ * Each recommended service, worded to match its CPT code descriptor. Where two
+ * services share a code, the parenthetical says which one it is. A payer that
  * bills a service differently is corrected in the report editor, per report.
  */
-export const SERVICE_CPT_CODES: Record<string, string> = {
-  "1:1 Direct Care Home/ Office": "97153",
-  "1:1 Direct Care School":       "97153",
-  "BCBA 1:1 Direct Care":         "97155",
-  "Social Skills Group":          "97154",
-  "Supervision":                  "97155",
-  "Treatment Planning":           "97151",
-  "Parent Training":              "97156",
-  "Re-assessment":                "97151",
-};
+type CptService = { code: string; label: string };
+export const CPT_SERVICES = {
+  directHome:     { code: "97153", label: "Adaptive Behavior Treatment by Protocol (1:1 RBT, Home/Office)" },
+  directSchool:   { code: "97153", label: "Adaptive Behavior Treatment by Protocol (1:1 RBT, School)" },
+  bcbaDirect:     { code: "97155", label: "Adaptive Behavior Treatment with Protocol Modification (BCBA Direct)" },
+  group:          { code: "97154", label: "Group Adaptive Behavior Treatment by Protocol (Social Skills Group)" },
+  supervision:    { code: "97155", label: "Adaptive Behavior Treatment with Protocol Modification (Supervision)" },
+  planning:       { code: "97151", label: "Behavior Identification Assessment (Treatment Planning)" },
+  parentTraining: { code: "97156", label: "Family Adaptive Behavior Treatment Guidance (Parent Training)" },
+  reassessment:   { code: "97151", label: "Behavior Identification Assessment (Re-assessment)" },
+} satisfies Record<string, CptService>;
 
 /** Service recommendations + hour-summary tables (BCBA fills values per client). */
 export function buildServiceRecommendationsHtml(): string {
-  const services = [
-    "1:1 Direct Care Home/ Office", "1:1 Direct Care School", "BCBA 1:1 Direct Care",
-    "Social Skills Group", "Supervision", "Treatment Planning", "Parent Training",
-  ];
-  const recRows = services
-    .map((s) => `<tr><td>${escapeHtml(s)}</td><td>${SERVICE_CPT_CODES[s]}</td><td></td><td></td><td></td></tr>`)
+  const c = CPT_SERVICES;
+  const recRows = [c.directHome, c.directSchool, c.bcbaDirect, c.group, c.supervision, c.planning, c.parentTraining]
+    .map((s) => `<tr><td>${escapeHtml(s.label)}</td><td>${s.code}</td><td></td><td></td><td></td></tr>`)
     .join("\n");
-  const withCode = (label: string, service = label) => `${escapeHtml(label)} (${SERVICE_CPT_CODES[service]})`;
+  const withCode = (s: CptService) => `${escapeHtml(s.label)} (${s.code})`;
 
   return [
     `<table>`,
@@ -1248,10 +1247,10 @@ export function buildServiceRecommendationsHtml(): string {
     `<p><strong>Additional Recommendations:</strong> n/a</p>`,
     `<p><strong>Summary of ABA Treatment Hour Recommendations (Hrs. per Week):</strong></p>`,
     `<table><tbody>`,
-    `<tr><td>${withCode("1:1 Direct Care Home/ Office")}</td><td></td><td>${withCode("Treatment Planning")}</td><td></td></tr>`,
-    `<tr><td>${withCode("1:1 Direct Care School")}</td><td></td><td>${withCode("Parent Training")}</td><td></td></tr>`,
-    `<tr><td>${withCode("BCBA 1:1 Direct Care")}</td><td></td><td>${withCode("Social Skills Group")}</td><td></td></tr>`,
-    `<tr><td>${withCode("Supervision (hours per week)", "Supervision")}</td><td></td><td>${withCode("Re-assessment")}</td><td></td></tr>`,
+    `<tr><td>${withCode(c.directHome)}</td><td></td><td>${withCode(c.planning)}</td><td></td></tr>`,
+    `<tr><td>${withCode(c.directSchool)}</td><td></td><td>${withCode(c.parentTraining)}</td><td></td></tr>`,
+    `<tr><td>${withCode(c.bcbaDirect)}</td><td></td><td>${withCode(c.group)}</td><td></td></tr>`,
+    `<tr><td>${withCode(c.supervision)}</td><td></td><td>${withCode(c.reassessment)}</td><td></td></tr>`,
     `</tbody></table>`,
   ].join("\n");
 }

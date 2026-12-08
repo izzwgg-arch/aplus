@@ -217,10 +217,10 @@ const DEFAULT_ABA_SECTIONS: { title: string; content: string }[] = [
       "<p>Based on the clinical assessment conducted on {{assessment_date}}, the following treatment services and hours are recommended for {{client_name}} for the upcoming authorization period:</p>" +
       "<table><thead><tr><th>Service</th><th>CPT Code</th><th># Hrs Presently Receiving</th><th>Recommendation</th><th>Rationale</th></tr></thead>" +
       "<tbody>" +
-      "<tr><td>Direct ABA \u2014 Behavior Technician (RBT)</td><td>97153</td><td></td><td></td><td></td></tr>" +
-      "<tr><td>Clinical Supervision \u2014 BCBA</td><td>97155</td><td></td><td></td><td></td></tr>" +
-      "<tr><td>Parent / Caregiver Training</td><td>97156</td><td></td><td></td><td></td></tr>" +
-      "<tr><td>Team Consultation</td><td>97155</td><td></td><td></td><td></td></tr>" +
+      "<tr><td>Adaptive Behavior Treatment by Protocol (1:1 RBT)</td><td>97153</td><td></td><td></td><td></td></tr>" +
+      "<tr><td>Adaptive Behavior Treatment with Protocol Modification (BCBA Supervision)</td><td>97155</td><td></td><td></td><td></td></tr>" +
+      "<tr><td>Family Adaptive Behavior Treatment Guidance (Parent Training)</td><td>97156</td><td></td><td></td><td></td></tr>" +
+      "<tr><td>Adaptive Behavior Treatment with Protocol Modification (Team Consultation)</td><td>97155</td><td></td><td></td><td></td></tr>" +
       "</tbody></table>",
   },
   {
