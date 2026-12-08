@@ -114,3 +114,54 @@ export function authorizationStatus(a: AuthorizationNumbers, today: string): Aut
   }
   return { key: "active", label: "Active", tone: "green" };
 }
+
+/* ── Billing ── */
+
+/** "$1,234.50" */
+export function formatMoney(dollars: number): string {
+  return dollars.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+/** Non-negative dollar amount (two decimals) or null when blank/invalid. */
+export function parseMoney(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const text = typeof value === "number" ? null : String(value).replace(/[$,\s]/g, "");
+  if (text === "") return null;
+  const raw = typeof value === "number" ? value : Number(text);
+  return Number.isFinite(raw) && raw >= 0 && raw < 10_000_000 ? round2(raw) : null;
+}
+
+export type UsageForTotals = { hours: number; billed: boolean; billedAmount: number | null };
+
+/**
+ * Totals across an authorization's usage lines. "Used" is every line;
+ * "billed" is the lines marked billed; "not billed" is used minus billed.
+ */
+export function usageTotals(usage: UsageForTotals[]) {
+  let usedHours = 0;
+  let billedHours = 0;
+  let billedAmount = 0;
+  let unbilledCount = 0;
+  for (const u of usage) {
+    usedHours += u.hours;
+    if (u.billed) {
+      billedHours += u.hours;
+      billedAmount += u.billedAmount ?? 0;
+    } else {
+      unbilledCount += 1;
+    }
+  }
+  return {
+    usedHours: round2(usedHours),
+    billedHours: round2(billedHours),
+    unbilledHours: round2(usedHours - billedHours),
+    billedAmount: round2(billedAmount),
+    unbilledCount,
+  };
+}
+
+/** Suggested billed amount for a line: units × rate. Null without a rate. */
+export function suggestedBilledAmount(hours: number, minutesPerUnit: number, ratePerUnit: number | null): number | null {
+  if (ratePerUnit === null || !(ratePerUnit > 0)) return null;
+  return round2(hoursToUnits(hours, minutesPerUnit) * ratePerUnit);
+}

@@ -8,7 +8,7 @@ type Params = { params: Promise<{ clientId: string; authId: string; usageId: str
 async function findUsage(clientId: string, authId: string, usageId: string) {
   return prisma.clientAuthorizationUsage.findFirst({
     where: { id: usageId, authorizationId: authId, authorization: { clientId } },
-    select: { id: true, hours: true, date: true, authorization: { select: { minutesPerUnit: true } } },
+    select: { id: true, hours: true, date: true, billed: true, billedAmount: true, authorization: { select: { minutesPerUnit: true } } },
   });
 }
 
@@ -35,8 +35,8 @@ export async function PATCH(req: Request, { params }: Params) {
   await auditLog(g.user.id, "UPDATE_AUTHORIZATION_USAGE", "ClientAuthorizationUsage", usageId, {
     clientId,
     authorizationId: authId,
-    before: { date: existing.date, hours: existing.hours },
-    after: { date: input.date, hours: input.hours },
+    before: { date: existing.date, hours: existing.hours, billed: existing.billed, billedAmount: existing.billedAmount },
+    after: { date: input.date, hours: input.hours, billed: input.billed, billedAmount: input.billedAmount },
   });
   return NextResponse.json(await reload(authId));
 }

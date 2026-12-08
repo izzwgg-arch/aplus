@@ -303,6 +303,7 @@ model ClientAuthorization {
   authorizedHours Float
   enteredAs       String                     @default("HOURS") // HOURS | UNITS
   minutesPerUnit  Int                        @default(15)
+  ratePerUnit     Float? // dollars billed per unit; pre-fills a usage line's billed amount
   authNumber      String?
   notes           String?
   isActive        Boolean                    @default(true)
@@ -323,6 +324,9 @@ model ClientAuthorizationUsage {
   hours           Float
   enteredAs       String              @default("HOURS") // HOURS | UNITS
   note            String?
+  billed          Boolean             @default(false)
+  billedDate      DateTime? // date-only, noon UTC
+  billedAmount    Float? // dollars
   createdById     String?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt

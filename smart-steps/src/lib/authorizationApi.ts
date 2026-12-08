@@ -16,9 +16,10 @@ import {
   isDateOnly,
   normalizeMinutesPerUnit,
   normalizeUnit,
-  round2,
+  parseMoney,
   storedToDateOnly,
   toHours,
+  usageTotals,
   type AmountUnit,
 } from "@/lib/authorizations";
 
@@ -58,6 +59,7 @@ export type AuthorizationInput = {
   authorizedHours: number;
   enteredAs: AmountUnit;
   minutesPerUnit: number;
+  ratePerUnit: number | null;
   authNumber: string | null;
   notes: string | null;
   isActive: boolean;
@@ -80,31 +82,57 @@ export function parseAuthorizationBody(body: Record<string, unknown>): Authoriza
     authorizedHours: toHours(amount, enteredAs, minutesPerUnit),
     enteredAs,
     minutesPerUnit,
+    ratePerUnit: parseMoney(body.ratePerUnit) || null,
     authNumber: optionalText(body.authNumber, 80),
     notes: optionalText(body.notes),
     isActive: body.isActive === undefined ? true : body.isActive !== false,
   };
 }
 
-export type UsageInput = { date: Date; hours: number; enteredAs: AmountUnit; note: string | null };
+export type UsageInput = {
+  date: Date;
+  hours: number;
+  enteredAs: AmountUnit;
+  note: string | null;
+  billed: boolean;
+  billedDate: Date | null;
+  billedAmount: number | null;
+};
 
 export function parseUsageBody(body: Record<string, unknown>, minutesPerUnit: number): UsageInput | string {
   if (!isDateOnly(body.date)) return "Date is required.";
   const amount = positiveAmount(body.amount);
   if (amount === null) return "Enter how many hours or units were used.";
   const enteredAs = normalizeUnit(body.enteredAs);
+  const billed = body.billed === true;
+  let billedDate: Date | null = null;
+  let billedAmount: number | null = null;
+  if (billed) {
+    if (body.billedDate !== undefined && body.billedDate !== null && body.billedDate !== "") {
+      if (!isDateOnly(body.billedDate)) return "Billed date is not a valid date.";
+      billedDate = dateOnlyToStored(body.billedDate);
+    }
+    const blank = body.billedAmount === undefined || body.billedAmount === null || String(body.billedAmount).trim() === "";
+    if (!blank) {
+      billedAmount = parseMoney(body.billedAmount);
+      if (billedAmount === null) return "Billed amount must be a dollar amount.";
+    }
+  }
   return {
     date: dateOnlyToStored(body.date),
     hours: toHours(amount, enteredAs, minutesPerUnit),
     enteredAs,
     note: optionalText(body.note, 500),
+    billed,
+    billedDate,
+    billedAmount,
   };
 }
 
 type AuthWithUsage = ClientAuthorization & { usage: ClientAuthorizationUsage[] };
 
 export function serializeAuthorization(a: AuthWithUsage) {
-  const usedHours = round2(a.usage.reduce((sum, u) => sum + u.hours, 0));
+  const totals = usageTotals(a.usage);
   return {
     id: a.id,
     clientId: a.clientId,
@@ -115,10 +143,11 @@ export function serializeAuthorization(a: AuthWithUsage) {
     authorizedHours: a.authorizedHours,
     enteredAs: normalizeUnit(a.enteredAs),
     minutesPerUnit: a.minutesPerUnit,
+    ratePerUnit: a.ratePerUnit,
     authNumber: a.authNumber,
     notes: a.notes,
     isActive: a.isActive,
-    usedHours,
+    ...totals,
     usage: [...a.usage]
       .sort((x, y) => y.date.getTime() - x.date.getTime() || y.createdAt.getTime() - x.createdAt.getTime())
       .map((u) => ({
@@ -127,6 +156,9 @@ export function serializeAuthorization(a: AuthWithUsage) {
         hours: u.hours,
         enteredAs: normalizeUnit(u.enteredAs),
         note: u.note,
+        billed: u.billed,
+        billedDate: u.billedDate ? storedToDateOnly(u.billedDate) : null,
+        billedAmount: u.billedAmount,
       })),
     createdAt: a.createdAt.toISOString(),
     updatedAt: a.updatedAt.toISOString(),

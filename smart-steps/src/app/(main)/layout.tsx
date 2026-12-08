@@ -8,7 +8,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard, Users, FileBarChart, Settings, Wifi, WifiOff,
   RefreshCw, ClipboardList, Target, ChevronDown, Plus, Zap, Menu, X,
-  ArrowLeft, UserCheck, BookOpen, AlertTriangle,
+  ArrowLeft, UserCheck, BookOpen, AlertTriangle, ShieldCheck,
 } from "lucide-react";
 
 const APLUS_CENTER_URL = "https://app.apluscenterinc.org/aplus";
@@ -35,6 +35,7 @@ const NAV = [
   // assigned clients' assessment data elsewhere and would incorrectly show
   // this admin/BCBA-facing page to them).
   { href: "/assessments",          label: "Assessments",         icon: ClipboardList, anyOf: ["smartsteps.assessment_templates.view", "smartsteps.assessment_templates.manage", "smartsteps.report_templates.view", "smartsteps.report_templates.manage"] },
+  { href: "/authorizations",       label: "Authorizations",      icon: ShieldCheck, anyOf: ["smartsteps.clients.view.all"] },
   { href: "/reports",              label: "Reports",             icon: FileBarChart, anyOf: ["smartsteps.reports.view.assigned", "smartsteps.reports.view.all", "smartsteps.reports.export"] },
   { href: "/staff",                label: "Staff",               icon: UserCheck, anyOf: ["smartsteps.staff.view"] },
   { href: "/settings",             label: "Settings",            icon: Settings, anyOf: null },

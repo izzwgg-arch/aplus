@@ -30,6 +30,8 @@ export async function POST(req: Request, { params }: Params) {
     authorizationId: authId,
     date: input.date,
     hours: input.hours,
+    billed: input.billed,
+    billedAmount: input.billedAmount,
   });
 
   const updated = await prisma.clientAuthorization.findUniqueOrThrow({ where: { id: authId }, include: { usage: true } });

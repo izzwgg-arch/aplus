@@ -8,6 +8,10 @@ import {
   normalizeMinutesPerUnit,
   storedToDateOnly,
   toHours,
+  usageTotals,
+  parseMoney,
+  suggestedBilledAmount,
+  formatMoney,
 } from "./authorizations";
 
 const base = { startDate: "2026-01-01", endDate: "2026-06-30", authorizedHours: 100, usedHours: 10, isActive: true };
@@ -45,4 +49,30 @@ test("statuses", () => {
   assert.equal(status({}, "2026-06-20"), "Ends in 10 days");
   assert.equal(status({}, "2026-06-29"), "Ends in 1 day");
   assert.equal(status({}, "2026-06-30"), "Ends today");
+});
+
+test("usage totals split used into billed and not billed", () => {
+  const t = usageTotals([
+    { hours: 2, billed: true, billedAmount: 120 },
+    { hours: 1.5, billed: false, billedAmount: null },
+    { hours: 0.25, billed: true, billedAmount: null },
+  ]);
+  assert.equal(t.usedHours, 3.75);
+  assert.equal(t.billedHours, 2.25);
+  assert.equal(t.unbilledHours, 1.5);
+  assert.equal(t.billedAmount, 120);
+  assert.equal(t.unbilledCount, 1);
+  assert.deepEqual(usageTotals([]), { usedHours: 0, billedHours: 0, unbilledHours: 0, billedAmount: 0, unbilledCount: 0 });
+});
+
+test("money parsing and suggested billed amount", () => {
+  assert.equal(parseMoney("$1,234.567"), 1234.57);
+  assert.equal(parseMoney(""), null);
+  assert.equal(parseMoney("abc"), null);
+  assert.equal(parseMoney(-5), null);
+  assert.equal(parseMoney(0), 0);
+  // 2 hours at 15-minute units = 8 units × $15
+  assert.equal(suggestedBilledAmount(2, 15, 15), 120);
+  assert.equal(suggestedBilledAmount(2, 15, null), null);
+  assert.equal(formatMoney(1234.5), "$1,234.50");
 });

@@ -3,26 +3,38 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info } from "lucide-react";
+import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info, Receipt } from "lucide-react";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   authorizationStatus,
   dateOnlyToStored,
   DEFAULT_MINUTES_PER_UNIT,
   formatHours,
+  formatMoney,
   formatUnits,
   hoursToUnits,
   round2,
+  suggestedBilledAmount,
   type AmountUnit,
   type AuthStatusTone,
 } from "@/lib/authorizations";
 
 /* ── Types (mirror serializeAuthorization in src/lib/authorizationApi.ts) ── */
 
-type UsageEntry = { id: string; date: string; hours: number; enteredAs: AmountUnit; note: string | null };
-
-type Authorization = {
+export type UsageEntry = {
   id: string;
+  date: string;
+  hours: number;
+  enteredAs: AmountUnit;
+  note: string | null;
+  billed: boolean;
+  billedDate: string | null;
+  billedAmount: number | null;
+};
+
+export type Authorization = {
+  id: string;
+  clientId: string;
   startDate: string;
   endDate: string;
   cptCode: string | null;
@@ -30,14 +42,19 @@ type Authorization = {
   authorizedHours: number;
   enteredAs: AmountUnit;
   minutesPerUnit: number;
+  ratePerUnit: number | null;
   authNumber: string | null;
   notes: string | null;
   isActive: boolean;
   usedHours: number;
+  billedHours: number;
+  unbilledHours: number;
+  billedAmount: number;
+  unbilledCount: number;
   usage: UsageEntry[];
 };
 
-type AuthForm = {
+export type AuthForm = {
   startDate: string;
   endDate: string;
   serviceType: string;
@@ -45,12 +62,21 @@ type AuthForm = {
   amount: string;
   enteredAs: AmountUnit;
   minutesPerUnit: string;
+  ratePerUnit: string;
   authNumber: string;
   notes: string;
   isActive: boolean;
 };
 
-type UsageForm = { date: string; amount: string; enteredAs: AmountUnit; note: string };
+type UsageForm = {
+  date: string;
+  amount: string;
+  enteredAs: AmountUnit;
+  note: string;
+  billed: boolean;
+  billedDate: string;
+  billedAmount: string;
+};
 
 const SERVICE_TYPE_SUGGESTIONS = [
   "Direct therapy (RBT)",
@@ -87,7 +113,7 @@ const TONE_BAR: Record<AuthStatusTone, string> = {
   gray: "bg-zinc-500",
 };
 
-const API = (clientId: string) => `/smart-steps/api/clients/${clientId}/authorizations`;
+export const API = (clientId: string) => `/smart-steps/api/clients/${clientId}/authorizations`;
 
 /* ── Helpers ── */
 
@@ -100,7 +126,7 @@ function fmtDay(dateOnly: string) {
   });
 }
 
-function emptyAuthForm(): AuthForm {
+export function emptyAuthForm(): AuthForm {
   return {
     startDate: "",
     endDate: "",
@@ -109,13 +135,14 @@ function emptyAuthForm(): AuthForm {
     amount: "",
     enteredAs: "HOURS",
     minutesPerUnit: String(DEFAULT_MINUTES_PER_UNIT),
+    ratePerUnit: "",
     authNumber: "",
     notes: "",
     isActive: true,
   };
 }
 
-function formFromAuth(a: Authorization): AuthForm {
+export function formFromAuth(a: Authorization): AuthForm {
   const amount = a.enteredAs === "UNITS" ? hoursToUnits(a.authorizedHours, a.minutesPerUnit) : a.authorizedHours;
   return {
     startDate: a.startDate,
@@ -125,13 +152,14 @@ function formFromAuth(a: Authorization): AuthForm {
     amount: String(round2(amount)),
     enteredAs: a.enteredAs,
     minutesPerUnit: String(a.minutesPerUnit),
+    ratePerUnit: a.ratePerUnit != null ? String(a.ratePerUnit) : "",
     authNumber: a.authNumber ?? "",
     notes: a.notes ?? "",
     isActive: a.isActive,
   };
 }
 
-async function send(url: string, method: string, body?: unknown): Promise<Authorization> {
+export async function send(url: string, method: string, body?: unknown): Promise<Authorization> {
   const res = await fetch(url, {
     method,
     headers: body ? { "Content-Type": "application/json" } : undefined,
@@ -173,19 +201,34 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-function Stat({ label, hours, minutesPerUnit, tone }: { label: string; hours: number; minutesPerUnit: number; tone?: string }) {
+function Stat({
+  label,
+  hours,
+  minutesPerUnit,
+  tone,
+  extra,
+}: {
+  label: string;
+  hours: number;
+  minutesPerUnit: number;
+  tone?: string;
+  extra?: string;
+}) {
   return (
     <div className="rounded-xl border border-[var(--glass-border)] px-3 py-2.5">
       <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">{label}</p>
       <p className={`mt-0.5 text-lg font-bold ${tone ?? "text-zinc-100"}`}>{formatHours(hours)}</p>
-      <p className="text-[11px] text-zinc-500">{formatUnits(hoursToUnits(hours, minutesPerUnit))}</p>
+      <p className="text-[11px] text-zinc-500">
+        {formatUnits(hoursToUnits(hours, minutesPerUnit))}
+        {extra && <> · {extra}</>}
+      </p>
     </div>
   );
 }
 
 /* ── Authorization form ── */
 
-function AuthorizationForm({
+export function AuthorizationForm({
   initial,
   isEdit,
   saving,
@@ -275,6 +318,18 @@ function AuthorizationForm({
             onChange={(e) => set("minutesPerUnit", e.target.value)}
           />
         </Field>
+        <Field label="Rate per unit ($)" hint="Optional. Fills in the billed amount when hours are marked billed.">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            className="field-input w-full text-sm"
+            placeholder="e.g. 15.00"
+            value={f.ratePerUnit}
+            onChange={(e) => set("ratePerUnit", e.target.value)}
+          />
+        </Field>
         <Field label="Authorization #">
           <input className="field-input w-full text-sm" placeholder="Optional" value={f.authNumber} onChange={(e) => set("authNumber", e.target.value)} />
         </Field>
@@ -320,7 +375,25 @@ function UsageSection({
   onChanged: () => void;
 }) {
   const today = clinicDayKey(new Date());
-  const blank = (): UsageForm => ({ date: today, amount: "", enteredAs: auth.enteredAs, note: "" });
+  const blank = (): UsageForm => ({
+    date: today,
+    amount: "",
+    enteredAs: auth.enteredAs,
+    note: "",
+    billed: false,
+    billedDate: today,
+    billedAmount: "",
+  });
+  /** Hours the form's amount stands for, or null while it is blank/invalid. */
+  const formHours = (f: UsageForm): number | null => {
+    const n = Number(f.amount);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return f.enteredAs === "UNITS" ? (n * auth.minutesPerUnit) / 60 : n;
+  };
+  const suggestion = (f: UsageForm): number | null => {
+    const h = formHours(f);
+    return h === null ? null : suggestedBilledAmount(h, auth.minutesPerUnit, auth.ratePerUnit);
+  };
   const [form, setForm] = useState<UsageForm | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -347,7 +420,7 @@ function UsageSection({
   return (
     <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
       <div className="mb-2 flex items-center justify-between">
-        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Hours used</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Hours used &amp; billed</p>
         {canEdit && !form && (
           <button
             type="button"
@@ -360,7 +433,7 @@ function UsageSection({
       </div>
 
       {form && (
-        <div className="mb-3 grid grid-cols-1 gap-3 rounded-xl border border-[var(--accent-cyan)]/30 p-3 sm:grid-cols-[auto_1fr_2fr_auto] sm:items-end">
+        <div className="mb-3 grid grid-cols-1 gap-3 rounded-xl border border-[var(--accent-cyan)]/30 p-3 sm:grid-cols-[auto_1fr_2fr] sm:items-end">
           <Field label="Date">
             <input type="date" className="field-input w-full text-sm" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
           </Field>
@@ -381,7 +454,62 @@ function UsageSection({
           <Field label="Note">
             <input className="field-input w-full text-sm" placeholder="Optional, e.g. week of Nov 3" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
           </Field>
-          <div className="flex gap-2">
+          <div className="space-y-2 sm:col-span-3">
+            <label className="flex items-center gap-2 text-sm text-zinc-300">
+              <input
+                type="checkbox"
+                checked={form.billed}
+                onChange={(e) => {
+                  const billed = e.target.checked;
+                  const sug = suggestion(form);
+                  setForm({
+                    ...form,
+                    billed,
+                    billedDate: form.billedDate || today,
+                    billedAmount: billed && !form.billedAmount && sug !== null ? sug.toFixed(2) : form.billedAmount,
+                  });
+                }}
+              />
+              Billed to insurance
+            </label>
+            {form.billed && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_auto_1fr] sm:items-end">
+                <Field label="Billed on">
+                  <input
+                    type="date"
+                    className="field-input w-full text-sm"
+                    value={form.billedDate}
+                    onChange={(e) => setForm({ ...form, billedDate: e.target.value })}
+                  />
+                </Field>
+                <Field label="Billed amount ($)">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    className="field-input w-32 text-sm"
+                    placeholder="Optional"
+                    value={form.billedAmount}
+                    onChange={(e) => setForm({ ...form, billedAmount: e.target.value })}
+                  />
+                </Field>
+                {(() => {
+                  const sug = suggestion(form);
+                  return sug !== null && auth.ratePerUnit !== null ? (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, billedAmount: sug.toFixed(2) })}
+                      className="justify-self-start pb-2 text-xs text-[var(--accent-cyan)] hover:underline"
+                    >
+                      Use {formatMoney(sug)} ({formatUnits(hoursToUnits(formHours(form) ?? 0, auth.minutesPerUnit))} × {formatMoney(auth.ratePerUnit)})
+                    </button>
+                  ) : null;
+                })()}
+              </div>
+            )}
+          </div>
+          <div className="flex gap-2 sm:col-span-3">
             <button
               type="button"
               disabled={save.isPending}
@@ -402,11 +530,27 @@ function UsageSection({
       ) : (
         <ul className="divide-y divide-[var(--glass-border)]">
           {auth.usage.map((u) => (
-            <li key={u.id} className="flex items-center gap-3 py-2 text-sm">
+            <li key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
               <span className="w-28 shrink-0 text-zinc-400">{fmtDay(u.date)}</span>
               <span className="w-36 shrink-0 font-medium text-zinc-200">
                 {formatHours(u.hours)}
                 <span className="ml-1 text-xs font-normal text-zinc-500">({formatUnits(hoursToUnits(u.hours, auth.minutesPerUnit))})</span>
+              </span>
+              <span className="w-44 shrink-0">
+                {u.billed ? (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500"
+                    title={u.billedDate ? `Billed ${fmtDay(u.billedDate)}` : "Billed"}
+                  >
+                    <Receipt className="h-3 w-3" />
+                    Billed{u.billedDate ? ` ${fmtDay(u.billedDate).replace(/, \d{4}$/, "")}` : ""}
+                    {u.billedAmount != null && <> · {formatMoney(u.billedAmount)}</>}
+                  </span>
+                ) : (
+                  <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-500">
+                    Not billed
+                  </span>
+                )}
               </span>
               <span className="min-w-0 flex-1 truncate text-zinc-500">{u.note}</span>
               {canEdit && (
@@ -417,7 +561,15 @@ function UsageSection({
                     onClick={() => {
                       setEditingId(u.id);
                       const amt = u.enteredAs === "UNITS" ? hoursToUnits(u.hours, auth.minutesPerUnit) : u.hours;
-                      setForm({ date: u.date, amount: String(round2(amt)), enteredAs: u.enteredAs, note: u.note ?? "" });
+                      setForm({
+                        date: u.date,
+                        amount: String(round2(amt)),
+                        enteredAs: u.enteredAs,
+                        note: u.note ?? "",
+                        billed: u.billed,
+                        billedDate: u.billedDate ?? today,
+                        billedAmount: u.billedAmount != null ? u.billedAmount.toFixed(2) : "",
+                      });
                     }}
                     className="rounded p-1 text-zinc-500 hover:text-zinc-300"
                   >
@@ -445,7 +597,7 @@ function UsageSection({
 
 /* ── One authorization card ── */
 
-function AuthorizationCard({
+export function AuthorizationCard({
   clientId,
   auth,
   canEdit,
@@ -489,6 +641,7 @@ function AuthorizationCard({
             {fmtDay(auth.startDate)} – {fmtDay(auth.endDate)}
             {auth.authNumber && <> · Auth # {auth.authNumber}</>}
             {" · "}1 unit = {auth.minutesPerUnit} min
+            {auth.ratePerUnit != null && <> · {formatMoney(auth.ratePerUnit)}/unit</>}
           </p>
         </div>
         {canEdit && (
@@ -510,9 +663,15 @@ function AuthorizationCard({
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-3 gap-2">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label="Authorized" hours={auth.authorizedHours} minutesPerUnit={auth.minutesPerUnit} />
         <Stat label="Used" hours={auth.usedHours} minutesPerUnit={auth.minutesPerUnit} />
+        <Stat
+          label="Billed"
+          hours={auth.billedHours}
+          minutesPerUnit={auth.minutesPerUnit}
+          extra={auth.billedAmount > 0 ? formatMoney(auth.billedAmount) : undefined}
+        />
         <Stat
           label={remaining < 0 ? "Over by" : "Remaining"}
           hours={Math.abs(remaining)}
@@ -525,7 +684,15 @@ function AuthorizationCard({
         <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-500/20">
           <div className={`h-full rounded-full ${TONE_BAR[barTone]}`} style={{ width: `${pct}%` }} />
         </div>
-        <p className="mt-1 text-[11px] text-zinc-500">{Math.round(pct)}% used</p>
+        <p className="mt-1 text-[11px] text-zinc-500">
+          {Math.round(pct)}% used
+          {auth.unbilledHours > 0 && (
+            <span className="text-amber-500">
+              {" · "}
+              {formatHours(auth.unbilledHours)} used but not billed yet
+            </span>
+          )}
+        </p>
       </div>
 
       {auth.notes && <p className="mt-3 whitespace-pre-wrap text-xs text-zinc-400">{auth.notes}</p>}
@@ -536,7 +703,7 @@ function AuthorizationCard({
         className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
       >
         <Clock className="h-3.5 w-3.5" />
-        {open ? "Hide hours used" : `Hours used (${auth.usage.length} ${auth.usage.length === 1 ? "entry" : "entries"})`}
+        {open ? "Hide hours used & billed" : `Hours used & billed (${auth.usage.length} ${auth.usage.length === 1 ? "entry" : "entries"})`}
         {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
       {open && <UsageSection clientId={clientId} auth={auth} canEdit={canEdit} onChanged={onChanged} />}
@@ -585,7 +752,7 @@ export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; can
           </h3>
           <p className="mt-1 flex items-center gap-1 text-xs text-zinc-500">
             <Info className="h-3.5 w-3.5" />
-            Insurance-approved hours per period. Hours used are entered by hand for now.
+            Approved codes and hours per period, with the hours used and what was billed. Entered by hand for now.
           </p>
         </div>
         <div className="flex items-center gap-3">

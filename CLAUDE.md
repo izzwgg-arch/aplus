@@ -2362,6 +2362,35 @@ notes / the Management platform's timesheets is a later step, not built.
   low / Over by / Ends in, validation, cross-client 404 and RBT 403 all
   checked in the running app.
 
+**Billing + clinic-wide page (2026-12-08).** Asked as "an authorization tab
+where I can enter what codes were approved for what child, what was billed and
+how much was used". The 2026-12-03 tab had **never been deployed** (server was
+still at `8414378`); it went live together with this.
+
+- **Each hours line can be marked billed**: `billed` (bool), `billedDate`
+  (date-only, noon UTC) and `billedAmount` (dollars) on
+  `ClientAuthorizationUsage`; `ratePerUnit` (dollars, optional) on
+  `ClientAuthorization` pre-fills the billed amount as units × rate (the
+  form offers a one-click "Use $X"). Unbilled lines never store a date or
+  amount. Migration `20261208000000_authorization_billing` (idempotent
+  `ADD COLUMN IF NOT EXISTS`).
+- Cards show **Authorized / Used / Billed (hours + $) / Remaining** and
+  "N hrs used but not billed yet"; each line shows a green "Billed <date> ·
+  $" or amber "Not billed" chip. Totals come from `usageTotals()` in
+  `authorizations.ts` (used = all lines, billed = lines marked billed).
+- **Sidebar → Authorizations** (`/authorizations`, `GET /api/authorizations`,
+  same `clients.view.all` gate; archived clients left out unless
+  `?includeArchived=1`): one table of every child's authorizations — code,
+  service, auth #, period, authorized / used / billed / remaining, status —
+  with search, a code filter and Active / Needs attention / Used-not-billed /
+  All. A row expands to the full editable card; "Add authorization" picks the
+  child first. Query key `["authorizations", "all"]`; writes invalidate the
+  `["authorizations"]` prefix so the per-client tab refreshes too.
+- Verified 2026-12-08 against a throwaway PGlite DB: old schema + the
+  migration twice = schema (`migrate diff` empty); billed / unbilled /
+  edit-to-billed, rate suggestion, bad amount / bad date 400s, the clinic-wide
+  list, all in the running app.
+
 Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 `/api/clients/...` without the `/smart-steps` prefix (and its route only
 admits users with a ClientAssignment), so that tab likely cannot load in
