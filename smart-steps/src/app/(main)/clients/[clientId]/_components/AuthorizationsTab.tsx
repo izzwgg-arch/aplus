@@ -8,15 +8,18 @@ import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, Chevron
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   authorizationStatus,
+  counterpartAmount,
   dateOnlyToStored,
   DEFAULT_MINUTES_PER_UNIT,
   formatHours,
   formatMoney,
   formatUnits,
   hoursToUnits,
+  mostUrgentStatus,
   round2,
   suggestedBilledAmount,
   type AmountUnit,
+  type AuthStatus,
   type AuthStatusTone,
 } from "@/lib/authorizations";
 import {
@@ -34,6 +37,7 @@ import {
 
 export type UsageEntry = {
   id: string;
+  codeId: string;
   date: string;
   hours: number;
   enteredAs: AmountUnit;
@@ -43,21 +47,7 @@ export type UsageEntry = {
   billedAmount: number | null;
 };
 
-export type Authorization = {
-  id: string;
-  clientId: string;
-  startDate: string;
-  endDate: string;
-  cptCode: string | null;
-  serviceType: string | null;
-  authorizedHours: number;
-  enteredAs: AmountUnit;
-  minutesPerUnit: number;
-  ratePerUnit: number | null;
-  authNumber: string | null;
-  notes: string | null;
-  isActive: boolean;
-  timesheetServices: string | null;
+type Numbers = {
   /** Combined: hand-entered lines + timesheet app. */
   usedHours: number;
   billedHours: number;
@@ -65,39 +55,77 @@ export type Authorization = {
   billedAmount: number;
   paidHours: number;
   paidAmount: number;
-  unbilledCount: number;
+};
+
+export type CodeTimesheet = {
+  state: "ok" | "not_linked" | "off" | "no_services" | "shared" | "unavailable" | "not_configured";
+  services: string[];
+  automatic: boolean;
+  shared: { service: string; countedUnder: string }[];
+  linkedName: string | null;
+  linkedHow: "manual" | "name" | null;
+  totals: TimesheetTotals | null;
+};
+
+export type AuthCode = Numbers & {
+  id: string;
+  cptCode: string | null;
+  serviceType: string | null;
+  authorizedHours: number;
+  enteredAs: AmountUnit;
+  minutesPerUnit: number;
+  ratePerUnit: number | null;
+  timesheetServices: string | null;
   /** Hand-entered lines only. */
   manual: { usedHours: number; billedHours: number; unbilledHours: number; billedAmount: number; unbilledCount: number };
-  timesheet: {
-    state: "ok" | "not_linked" | "off" | "no_services" | "unavailable" | "not_configured";
-    services: string[];
-    automatic: boolean;
-    linkedName: string | null;
-    linkedHow: "manual" | "name" | null;
-    totals: TimesheetTotals | null;
-  };
+  timesheet: CodeTimesheet;
+};
+
+export type Authorization = Numbers & {
+  id: string;
+  clientId: string;
+  startDate: string;
+  endDate: string;
+  authNumber: string | null;
+  notes: string | null;
+  isActive: boolean;
+  /** Sum over codes. */
+  authorizedHours: number;
+  codes: AuthCode[];
   usage: UsageEntry[];
+};
+
+export type CodeForm = {
+  /** React key only. */
+  key: string;
+  /** Existing code's id when editing; null for a new line. */
+  id: string | null;
+  cptCode: string;
+  serviceType: string;
+  hours: string;
+  units: string;
+  /** Which of hours/units was typed last — that one is sent. */
+  enteredAs: AmountUnit;
+  minutesPerUnit: string;
+  ratePerUnit: string;
+  /** "" = automatic from the CPT code, "NONE" = off, else comma list. */
+  timesheetServices: string;
 };
 
 export type AuthForm = {
   startDate: string;
   endDate: string;
-  serviceType: string;
-  cptCode: string;
-  amount: string;
-  enteredAs: AmountUnit;
-  minutesPerUnit: string;
-  ratePerUnit: string;
   authNumber: string;
   notes: string;
   isActive: boolean;
-  /** "" = automatic from the CPT code, "NONE" = off, else comma list. */
-  timesheetServices: string;
+  codes: CodeForm[];
 };
 
 type UsageForm = {
+  codeId: string;
   date: string;
-  amount: string;
+  hours: string;
+  units: string;
   enteredAs: AmountUnit;
   note: string;
   billed: boolean;
@@ -113,15 +141,16 @@ const SERVICE_TYPE_SUGGESTIONS = [
   "Group therapy",
 ];
 
-const CPT_SUGGESTIONS = [
-  { code: "97151", label: "Behavior identification assessment" },
-  { code: "97152", label: "Supporting assessment" },
-  { code: "97153", label: "Adaptive behavior treatment by protocol (RBT)" },
-  { code: "97154", label: "Group treatment by protocol" },
-  { code: "97155", label: "Treatment with protocol modification (BCBA)" },
-  { code: "97156", label: "Family / caregiver guidance" },
-  { code: "97157", label: "Multiple-family group guidance" },
-  { code: "97158", label: "Group treatment with protocol modification" },
+/** The ABA CPT codes, with the service wording a new line is filled with. */
+export const CPT_SUGGESTIONS = [
+  { code: "97151", label: "Behavior identification assessment", service: "Assessment" },
+  { code: "97152", label: "Supporting assessment", service: "Supporting assessment" },
+  { code: "97153", label: "Adaptive behavior treatment by protocol (RBT)", service: "Direct therapy (RBT)" },
+  { code: "97154", label: "Group treatment by protocol", service: "Group therapy" },
+  { code: "97155", label: "Treatment with protocol modification (BCBA)", service: "Supervision (BCBA)" },
+  { code: "97156", label: "Family / caregiver guidance", service: "Parent training" },
+  { code: "97157", label: "Multiple-family group guidance", service: "Group parent training" },
+  { code: "97158", label: "Group treatment with protocol modification", service: "Group therapy (BCBA)" },
 ];
 
 const TONE_BADGE: Record<AuthStatusTone, string> = {
@@ -153,38 +182,93 @@ function fmtDay(dateOnly: string) {
   });
 }
 
-export function emptyAuthForm(): AuthForm {
+/** "97153 · Direct therapy (RBT)", or whichever half exists. */
+export function codeTitle(c: { cptCode: string | null; serviceType: string | null }) {
+  return [c.cptCode, c.serviceType].filter(Boolean).join(" · ") || "Code";
+}
+
+/** Status of one code: the authorization's dates with this code's hours. */
+export function codeStatus(a: Authorization, c: AuthCode, today: string) {
+  return authorizationStatus(
+    { startDate: a.startDate, endDate: a.endDate, isActive: a.isActive, authorizedHours: c.authorizedHours, usedHours: c.usedHours },
+    today,
+  );
+}
+
+/** The authorization's status: its most urgent code's, named when there are several. */
+export function authStatus(a: Authorization, today: string): AuthStatus {
+  const per = a.codes.map((c) => ({ c, s: codeStatus(a, c, today) }));
+  const worst = mostUrgentStatus(per.map((p) => p.s));
+  const owner = per.find((p) => p.s === worst);
+  const codeSpecific = ["over", "used_up", "low", "expired_over"].includes(worst.key);
+  if (a.codes.length > 1 && owner && codeSpecific) {
+    return { ...worst, label: `${owner.c.cptCode || owner.c.serviceType || "A code"}: ${worst.label}` };
+  }
+  return worst;
+}
+
+let keySeq = 0;
+const nextKey = () => `code-${++keySeq}`;
+
+export function emptyCodeForm(cpt?: (typeof CPT_SUGGESTIONS)[number]): CodeForm {
   return {
-    startDate: "",
-    endDate: "",
-    serviceType: "",
-    cptCode: "",
-    amount: "",
-    enteredAs: "HOURS",
+    key: nextKey(),
+    id: null,
+    cptCode: cpt?.code ?? "",
+    serviceType: cpt?.service ?? "",
+    hours: "",
+    units: "",
+    enteredAs: "UNITS",
     minutesPerUnit: String(DEFAULT_MINUTES_PER_UNIT),
     ratePerUnit: "",
-    authNumber: "",
-    notes: "",
-    isActive: true,
     timesheetServices: "",
   };
 }
 
+export function emptyAuthForm(): AuthForm {
+  return { startDate: "", endDate: "", authNumber: "", notes: "", isActive: true, codes: [emptyCodeForm()] };
+}
+
 export function formFromAuth(a: Authorization): AuthForm {
-  const amount = a.enteredAs === "UNITS" ? hoursToUnits(a.authorizedHours, a.minutesPerUnit) : a.authorizedHours;
   return {
     startDate: a.startDate,
     endDate: a.endDate,
-    serviceType: a.serviceType ?? "",
-    cptCode: a.cptCode ?? "",
-    amount: String(round2(amount)),
-    enteredAs: a.enteredAs,
-    minutesPerUnit: String(a.minutesPerUnit),
-    ratePerUnit: a.ratePerUnit != null ? String(a.ratePerUnit) : "",
     authNumber: a.authNumber ?? "",
     notes: a.notes ?? "",
     isActive: a.isActive,
-    timesheetServices: a.timesheetServices ?? "",
+    codes: a.codes.map((c) => ({
+      key: nextKey(),
+      id: c.id,
+      cptCode: c.cptCode ?? "",
+      serviceType: c.serviceType ?? "",
+      hours: String(round2(c.authorizedHours)),
+      units: String(round2(hoursToUnits(c.authorizedHours, c.minutesPerUnit))),
+      enteredAs: c.enteredAs,
+      minutesPerUnit: String(c.minutesPerUnit),
+      ratePerUnit: c.ratePerUnit != null ? String(c.ratePerUnit) : "",
+      timesheetServices: c.timesheetServices ?? "",
+    })),
+  };
+}
+
+/** The request body for POST / PATCH of an authorization. */
+export function authPayload(f: AuthForm) {
+  return {
+    startDate: f.startDate,
+    endDate: f.endDate,
+    authNumber: f.authNumber,
+    notes: f.notes,
+    isActive: f.isActive,
+    codes: f.codes.map((c) => ({
+      id: c.id,
+      cptCode: c.cptCode,
+      serviceType: c.serviceType,
+      amount: c.enteredAs === "UNITS" ? c.units : c.hours,
+      enteredAs: c.enteredAs,
+      minutesPerUnit: c.minutesPerUnit,
+      ratePerUnit: c.ratePerUnit,
+      timesheetServices: c.timesheetServices,
+    })),
   };
 }
 
@@ -201,25 +285,6 @@ export async function send(url: string, method: string, body?: unknown): Promise
 
 /* ── Small pieces ── */
 
-function UnitToggle({ value, onChange }: { value: AmountUnit; onChange: (v: AmountUnit) => void }) {
-  return (
-    <div className="inline-flex rounded-lg border border-[var(--glass-border)] p-0.5 text-xs">
-      {(["HOURS", "UNITS"] as const).map((u) => (
-        <button
-          key={u}
-          type="button"
-          onClick={() => onChange(u)}
-          className={`rounded-md px-2.5 py-1 font-medium transition ${
-            value === u ? "bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)]" : "text-zinc-500 hover:text-zinc-300"
-          }`}
-        >
-          {u === "HOURS" ? "Hours" : "Units"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">
@@ -230,32 +295,65 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-function Stat({
-  label,
+/**
+ * Hours and Units side by side. Typing in either fills the other; whichever
+ * was typed last is what gets saved (`enteredAs`).
+ */
+function HoursUnitsInputs({
   hours,
+  units,
   minutesPerUnit,
-  tone,
-  extra,
+  onChange,
+  size = "w-full",
 }: {
-  label: string;
-  hours: number;
+  hours: string;
+  units: string;
   minutesPerUnit: number;
-  tone?: string;
-  extra?: string;
+  onChange: (v: { hours: string; units: string; enteredAs: AmountUnit }) => void;
+  size?: string;
 }) {
   return (
-    <div className="rounded-xl border border-[var(--glass-border)] px-3 py-2.5">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">{label}</p>
-      <p className={`mt-0.5 text-lg font-bold ${tone ?? "text-zinc-100"}`}>{formatHours(hours)}</p>
-      <p className="text-[11px] text-zinc-500">
-        {formatUnits(hoursToUnits(hours, minutesPerUnit))}
-        {extra && <> · {extra}</>}
-      </p>
-    </div>
+    <>
+      <Field label="Hours">
+        <input
+          type="number"
+          min="0"
+          step="any"
+          inputMode="decimal"
+          className={`field-input text-sm ${size}`}
+          value={hours}
+          onChange={(e) =>
+            onChange({ hours: e.target.value, units: counterpartAmount(e.target.value, "HOURS", minutesPerUnit), enteredAs: "HOURS" })
+          }
+        />
+      </Field>
+      <Field label="Units">
+        <input
+          type="number"
+          min="0"
+          step="any"
+          inputMode="decimal"
+          className={`field-input text-sm ${size}`}
+          value={units}
+          onChange={(e) =>
+            onChange({ units: e.target.value, hours: counterpartAmount(e.target.value, "UNITS", minutesPerUnit), enteredAs: "UNITS" })
+          }
+        />
+      </Field>
+    </>
   );
 }
 
-/** Which timesheet-app services count toward this authorization. */
+function HoursAndUnits({ hours, minutesPerUnit, className }: { hours: number; minutesPerUnit: number; className?: string }) {
+  return (
+    <span className={className}>
+      {formatHours(hours)}
+      <span className="block text-[11px] font-normal text-zinc-500">{formatUnits(hoursToUnits(hours, minutesPerUnit))}</span>
+    </span>
+  );
+}
+
+/** Which timesheet-app services count toward one code. */
 function TimesheetServicesField({
   value,
   cptCode,
@@ -275,15 +373,15 @@ function TimesheetServicesField({
     ? auto.map(serviceLabel).join(" + ")
     : cptCode.trim() || serviceType.trim()
       ? "nothing for this code"
-      : "enter a CPT code above";
+      : "enter a CPT code";
 
   return (
-    <div className="rounded-xl border border-[var(--glass-border)] p-3">
-      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+    <div>
+      <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
         <FileSpreadsheet className="h-3.5 w-3.5" /> Hours from the timesheet app
       </p>
       <select
-        className="field-input w-full text-sm sm:w-auto"
+        className="field-input w-full text-sm"
         value={mode}
         onChange={(e) => {
           const m = e.target.value;
@@ -311,15 +409,110 @@ function TimesheetServicesField({
           ))}
         </div>
       )}
-      <p className="mt-1.5 text-[11px] text-zinc-500">
-        Timesheet hours for this child inside the authorization dates are counted as used; hours on an invoice count as
-        billed, and hours on a paid invoice as paid.
-      </p>
     </div>
   );
 }
 
 /* ── Authorization form ── */
+
+function CodeLine({
+  line,
+  index,
+  canRemove,
+  onChange,
+  onRemove,
+}: {
+  line: CodeForm;
+  index: number;
+  canRemove: boolean;
+  onChange: (next: CodeForm) => void;
+  onRemove: () => void;
+}) {
+  const mpu = Number(line.minutesPerUnit) || DEFAULT_MINUTES_PER_UNIT;
+  const set = <K extends keyof CodeForm>(k: K, v: CodeForm[K]) => onChange({ ...line, [k]: v });
+  return (
+    <div className="space-y-3 rounded-xl border border-[var(--glass-border)] p-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[7rem_minmax(0,1fr)_6.5rem_6.5rem_auto] sm:items-end">
+        <Field label={`CPT code ${index + 1}`}>
+          <input
+            className="field-input w-full text-sm"
+            list="auth-cpt-codes"
+            placeholder="e.g. 97153"
+            value={line.cptCode}
+            onChange={(e) => {
+              const code = e.target.value;
+              const known = CPT_SUGGESTIONS.find((c) => c.code === code.trim());
+              onChange({ ...line, cptCode: code, serviceType: line.serviceType || known?.service || "" });
+            }}
+          />
+        </Field>
+        <Field label="Service">
+          <input
+            className="field-input w-full text-sm"
+            list="auth-service-types"
+            placeholder="e.g. Direct therapy (RBT)"
+            value={line.serviceType}
+            onChange={(e) => set("serviceType", e.target.value)}
+          />
+        </Field>
+        <HoursUnitsInputs
+          hours={line.hours}
+          units={line.units}
+          minutesPerUnit={mpu}
+          onChange={(v) => onChange({ ...line, ...v })}
+        />
+        <div className="flex items-end justify-end pb-1 sm:pb-1.5">
+          {canRemove && (
+            <button type="button" onClick={onRemove} title="Remove this code" className="rounded-lg p-1.5 text-zinc-500 hover:text-red-500">
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[7rem_8rem_minmax(0,1fr)] sm:items-start">
+        <Field label="Minutes per unit">
+          <input
+            type="number"
+            min="1"
+            max="240"
+            className="field-input w-full text-sm"
+            value={line.minutesPerUnit}
+            onChange={(e) => {
+              const next = e.target.value;
+              const m = Number(next) || DEFAULT_MINUTES_PER_UNIT;
+              // Keep what was typed; recompute the other one.
+              onChange(
+                line.enteredAs === "UNITS"
+                  ? { ...line, minutesPerUnit: next, hours: counterpartAmount(line.units, "UNITS", m) }
+                  : { ...line, minutesPerUnit: next, units: counterpartAmount(line.hours, "HOURS", m) },
+              );
+            }}
+          />
+        </Field>
+        <Field label="Rate per unit ($)">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            className="field-input w-full text-sm"
+            placeholder="Optional"
+            value={line.ratePerUnit}
+            onChange={(e) => set("ratePerUnit", e.target.value)}
+          />
+        </Field>
+        <div className="col-span-2 sm:col-span-1">
+          <TimesheetServicesField
+            value={line.timesheetServices}
+            cptCode={line.cptCode}
+            serviceType={line.serviceType}
+            onChange={(v) => set("timesheetServices", v)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function AuthorizationForm({
   initial,
@@ -336,15 +529,22 @@ export function AuthorizationForm({
 }) {
   const [f, setF] = useState<AuthForm>(initial);
   const set = <K extends keyof AuthForm>(k: K, v: AuthForm[K]) => setF((prev) => ({ ...prev, [k]: v }));
+  const setLine = (key: string, next: CodeForm) =>
+    setF((prev) => ({ ...prev, codes: prev.codes.map((c) => (c.key === key ? next : c)) }));
+  const addLine = (cpt?: (typeof CPT_SUGGESTIONS)[number]) =>
+    setF((prev) => {
+      // Fill an untouched blank line before adding another.
+      const blank = prev.codes.findIndex((c) => !c.id && !c.cptCode.trim() && !c.serviceType.trim() && !c.hours && !c.units);
+      if (cpt && blank !== -1) {
+        const codes = [...prev.codes];
+        codes[blank] = { ...emptyCodeForm(cpt), key: codes[blank].key };
+        return { ...prev, codes };
+      }
+      return { ...prev, codes: [...prev.codes, emptyCodeForm(cpt)] };
+    });
 
-  const mpu = Number(f.minutesPerUnit) || DEFAULT_MINUTES_PER_UNIT;
-  const amount = Number(f.amount);
-  const preview =
-    Number.isFinite(amount) && amount > 0
-      ? f.enteredAs === "UNITS"
-        ? `= ${formatHours((amount * mpu) / 60)}`
-        : `= ${formatUnits(hoursToUnits(amount, mpu))}`
-      : null;
+  const used = new Set(f.codes.map((c) => c.cptCode.trim()));
+  const notYetAdded = CPT_SUGGESTIONS.filter((c) => !used.has(c.code));
 
   return (
     <div className="glass-card space-y-4 border-[var(--accent-cyan)]/30 p-5">
@@ -355,93 +555,75 @@ export function AuthorizationForm({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Field label="Start date *">
           <input type="date" className="field-input w-full text-sm" value={f.startDate} onChange={(e) => set("startDate", e.target.value)} />
         </Field>
         <Field label="End date *">
           <input type="date" className="field-input w-full text-sm" value={f.endDate} onChange={(e) => set("endDate", e.target.value)} />
         </Field>
-        <Field label="Service type">
-          <input
-            className="field-input w-full text-sm"
-            list="auth-service-types"
-            placeholder="e.g. Direct therapy (RBT)"
-            value={f.serviceType}
-            onChange={(e) => set("serviceType", e.target.value)}
-          />
-          <datalist id="auth-service-types">
-            {SERVICE_TYPE_SUGGESTIONS.map((s) => <option key={s} value={s} />)}
-          </datalist>
-        </Field>
-        <Field label="CPT code">
-          <input
-            className="field-input w-full text-sm"
-            list="auth-cpt-codes"
-            placeholder="e.g. 97153"
-            value={f.cptCode}
-            onChange={(e) => set("cptCode", e.target.value)}
-          />
-          <datalist id="auth-cpt-codes">
-            {CPT_SUGGESTIONS.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
-          </datalist>
-        </Field>
-        <Field label="Authorized amount *" hint={preview ?? undefined}>
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min="0"
-              step="any"
-              inputMode="decimal"
-              className="field-input w-full text-sm"
-              placeholder={f.enteredAs === "UNITS" ? "e.g. 480" : "e.g. 120"}
-              value={f.amount}
-              onChange={(e) => set("amount", e.target.value)}
-            />
-            <UnitToggle value={f.enteredAs} onChange={(v) => set("enteredAs", v)} />
-          </div>
-        </Field>
-        <Field label="Minutes per unit" hint="Usually 15 minutes for ABA CPT codes.">
-          <input
-            type="number"
-            min="1"
-            max="240"
-            className="field-input w-full text-sm"
-            value={f.minutesPerUnit}
-            onChange={(e) => set("minutesPerUnit", e.target.value)}
-          />
-        </Field>
-        <Field label="Rate per unit ($)" hint="Optional. Fills in the billed amount when hours are marked billed.">
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            inputMode="decimal"
-            className="field-input w-full text-sm"
-            placeholder="e.g. 15.00"
-            value={f.ratePerUnit}
-            onChange={(e) => set("ratePerUnit", e.target.value)}
-          />
-        </Field>
         <Field label="Authorization #">
           <input className="field-input w-full text-sm" placeholder="Optional" value={f.authNumber} onChange={(e) => set("authNumber", e.target.value)} />
         </Field>
-        {isEdit && (
-          <label className="flex items-center gap-2 self-end pb-2 text-sm text-zinc-300">
-            <input type="checkbox" checked={f.isActive} onChange={(e) => set("isActive", e.target.checked)} />
-            Active
-          </label>
-        )}
       </div>
-      <TimesheetServicesField
-        value={f.timesheetServices}
-        cptCode={f.cptCode}
-        serviceType={f.serviceType}
-        onChange={(v) => set("timesheetServices", v)}
-      />
+
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Approved codes</p>
+          <p className="text-[11px] text-zinc-500">Type hours or units — the other fills in. 1 unit is usually 15 minutes.</p>
+        </div>
+        {f.codes.map((line, i) => (
+          <CodeLine
+            key={line.key}
+            line={line}
+            index={i}
+            canRemove={f.codes.length > 1}
+            onChange={(next) => setLine(line.key, next)}
+            onRemove={() => setF((prev) => ({ ...prev, codes: prev.codes.filter((c) => c.key !== line.key) }))}
+          />
+        ))}
+        <datalist id="auth-cpt-codes">
+          {CPT_SUGGESTIONS.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+        </datalist>
+        <datalist id="auth-service-types">
+          {SERVICE_TYPE_SUGGESTIONS.map((x) => <option key={x} value={x} />)}
+        </datalist>
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-xs text-zinc-500">Add a code:</span>
+          {notYetAdded.map((c) => (
+            <button
+              key={c.code}
+              type="button"
+              title={c.label}
+              onClick={() => addLine(c)}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--glass-border)] px-2.5 py-1 text-xs text-zinc-300 hover:border-[var(--accent-cyan)]/50 hover:text-[var(--accent-cyan)]"
+            >
+              <Plus className="h-3 w-3" /> {c.code} <span className="text-zinc-500">{c.service}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => addLine()}
+            className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--glass-border)] px-2.5 py-1 text-xs text-zinc-400 hover:text-zinc-200"
+          >
+            <Plus className="h-3 w-3" /> Other
+          </button>
+        </div>
+      </div>
+
       <Field label="Notes">
         <textarea className="field-input w-full text-sm" rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>
+      {isEdit && (
+        <label className="flex items-center gap-2 text-sm text-zinc-300">
+          <input type="checkbox" checked={f.isActive} onChange={(e) => set("isActive", e.target.checked)} />
+          Active
+        </label>
+      )}
+      <p className="text-[11px] text-zinc-500">
+        Timesheet hours for this child inside the authorization dates count as used; hours on an invoice count as billed,
+        and hours on a paid invoice as paid.
+      </p>
 
       <div className="flex gap-2">
         <button
@@ -460,7 +642,7 @@ export function AuthorizationForm({
   );
 }
 
-/* ── Usage (hours used) section ── */
+/* ── Hours added by hand ── */
 
 function UsageSection({
   clientId,
@@ -474,31 +656,47 @@ function UsageSection({
   onChanged: () => void;
 }) {
   const today = clinicDayKey(new Date());
+  const codeById = new Map(auth.codes.map((c) => [c.id, c]));
   const blank = (): UsageForm => ({
+    codeId: auth.codes[0]?.id ?? "",
     date: today,
-    amount: "",
-    enteredAs: auth.enteredAs,
+    hours: "",
+    units: "",
+    enteredAs: "UNITS",
     note: "",
     billed: false,
     billedDate: today,
     billedAmount: "",
   });
-  /** Hours the form's amount stands for, or null while it is blank/invalid. */
+  const codeOf = (f: UsageForm) => codeById.get(f.codeId) ?? auth.codes[0];
+  /** Hours the form stands for, or null while it is blank/invalid. */
   const formHours = (f: UsageForm): number | null => {
-    const n = Number(f.amount);
-    if (!Number.isFinite(n) || n <= 0) return null;
-    return f.enteredAs === "UNITS" ? (n * auth.minutesPerUnit) / 60 : n;
+    const n = Number(f.hours);
+    return Number.isFinite(n) && n > 0 ? n : null;
   };
   const suggestion = (f: UsageForm): number | null => {
     const h = formHours(f);
-    return h === null ? null : suggestedBilledAmount(h, auth.minutesPerUnit, auth.ratePerUnit);
+    const c = codeOf(f);
+    return h === null || !c ? null : suggestedBilledAmount(h, c.minutesPerUnit, c.ratePerUnit);
   };
   const [form, setForm] = useState<UsageForm | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const base = `${API(clientId)}/${auth.id}/usage`;
   const save = useMutation({
-    mutationFn: (f: UsageForm) => (editingId ? send(`${base}/${editingId}`, "PATCH", f) : send(base, "POST", f)),
+    mutationFn: (f: UsageForm) => {
+      const body = {
+        codeId: f.codeId,
+        date: f.date,
+        amount: f.enteredAs === "UNITS" ? f.units : f.hours,
+        enteredAs: f.enteredAs,
+        note: f.note,
+        billed: f.billed,
+        billedDate: f.billedDate,
+        billedAmount: f.billedAmount,
+      };
+      return editingId ? send(`${base}/${editingId}`, "PATCH", body) : send(base, "POST", body);
+    },
     onSuccess: () => {
       toast.success(editingId ? "Entry updated" : "Hours added");
       setForm(null);
@@ -516,6 +714,9 @@ function UsageSection({
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not remove"),
   });
 
+  const formCode = form ? codeOf(form) : undefined;
+  const formMpu = formCode?.minutesPerUnit ?? DEFAULT_MINUTES_PER_UNIT;
+
   return (
     <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
       <div className="mb-2 flex items-center justify-between">
@@ -532,28 +733,40 @@ function UsageSection({
       </div>
 
       {form && (
-        <div className="mb-3 grid grid-cols-1 gap-3 rounded-xl border border-[var(--accent-cyan)]/30 p-3 sm:grid-cols-[auto_1fr_2fr] sm:items-end">
-          <Field label="Date">
-            <input type="date" className="field-input w-full text-sm" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
-          </Field>
-          <Field label="Amount">
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min="0"
-                step="any"
-                inputMode="decimal"
-                className="field-input w-24 text-sm"
-                value={form.amount}
-                onChange={(e) => setForm({ ...form, amount: e.target.value })}
-              />
-              <UnitToggle value={form.enteredAs} onChange={(v) => setForm({ ...form, enteredAs: v })} />
-            </div>
-          </Field>
+        <div className="mb-3 space-y-3 rounded-xl border border-[var(--accent-cyan)]/30 p-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,12rem)_auto_6.5rem_6.5rem] sm:items-end">
+            <Field label="Code">
+              <select
+                className="field-input w-full text-sm"
+                value={form.codeId}
+                onChange={(e) => {
+                  const next = codeById.get(e.target.value);
+                  const mpu = next?.minutesPerUnit ?? DEFAULT_MINUTES_PER_UNIT;
+                  // Units mean different hours under a different unit length.
+                  setForm(
+                    form.enteredAs === "UNITS"
+                      ? { ...form, codeId: e.target.value, hours: counterpartAmount(form.units, "UNITS", mpu) }
+                      : { ...form, codeId: e.target.value, units: counterpartAmount(form.hours, "HOURS", mpu) },
+                  );
+                }}
+              >
+                {auth.codes.map((c) => <option key={c.id} value={c.id}>{codeTitle(c)}</option>)}
+              </select>
+            </Field>
+            <Field label="Date">
+              <input type="date" className="field-input w-full text-sm" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+            </Field>
+            <HoursUnitsInputs
+              hours={form.hours}
+              units={form.units}
+              minutesPerUnit={formMpu}
+              onChange={(v) => setForm({ ...form, ...v })}
+            />
+          </div>
           <Field label="Note">
             <input className="field-input w-full text-sm" placeholder="Optional, e.g. week of Nov 3" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
           </Field>
-          <div className="space-y-2 sm:col-span-3">
+          <div className="space-y-2">
             <label className="flex items-center gap-2 text-sm text-zinc-300">
               <input
                 type="checkbox"
@@ -595,20 +808,20 @@ function UsageSection({
                 </Field>
                 {(() => {
                   const sug = suggestion(form);
-                  return sug !== null && auth.ratePerUnit !== null ? (
+                  return sug !== null && formCode?.ratePerUnit != null ? (
                     <button
                       type="button"
                       onClick={() => setForm({ ...form, billedAmount: sug.toFixed(2) })}
                       className="justify-self-start pb-2 text-xs text-[var(--accent-cyan)] hover:underline"
                     >
-                      Use {formatMoney(sug)} ({formatUnits(hoursToUnits(formHours(form) ?? 0, auth.minutesPerUnit))} × {formatMoney(auth.ratePerUnit)})
+                      Use {formatMoney(sug)} ({formatUnits(hoursToUnits(formHours(form) ?? 0, formMpu))} × {formatMoney(formCode.ratePerUnit)})
                     </button>
                   ) : null;
                 })()}
               </div>
             )}
           </div>
-          <div className="flex gap-2 sm:col-span-3">
+          <div className="flex gap-2">
             <button
               type="button"
               disabled={save.isPending}
@@ -625,71 +838,75 @@ function UsageSection({
       )}
 
       {auth.usage.length === 0 ? (
-        <p className="text-xs text-zinc-500">
-          None. Use this only for hours that are not on a timesheet.
-        </p>
+        <p className="text-xs text-zinc-500">None. Use this only for hours that are not on a timesheet.</p>
       ) : (
         <ul className="divide-y divide-[var(--glass-border)]">
-          {auth.usage.map((u) => (
-            <li key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
-              <span className="w-28 shrink-0 text-zinc-400">{fmtDay(u.date)}</span>
-              <span className="w-36 shrink-0 font-medium text-zinc-200">
-                {formatHours(u.hours)}
-                <span className="ml-1 text-xs font-normal text-zinc-500">({formatUnits(hoursToUnits(u.hours, auth.minutesPerUnit))})</span>
-              </span>
-              <span className="w-44 shrink-0">
-                {u.billed ? (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500"
-                    title={u.billedDate ? `Billed ${fmtDay(u.billedDate)}` : "Billed"}
-                  >
-                    <Receipt className="h-3 w-3" />
-                    Billed{u.billedDate ? ` ${fmtDay(u.billedDate).replace(/, \d{4}$/, "")}` : ""}
-                    {u.billedAmount != null && <> · {formatMoney(u.billedAmount)}</>}
-                  </span>
-                ) : (
-                  <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-500">
-                    Not billed
+          {auth.usage.map((u) => {
+            const code = codeById.get(u.codeId);
+            const mpu = code?.minutesPerUnit ?? DEFAULT_MINUTES_PER_UNIT;
+            return (
+              <li key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
+                <span className="w-28 shrink-0 text-zinc-400">{fmtDay(u.date)}</span>
+                <span className="w-20 shrink-0 text-xs font-medium text-zinc-300">{code?.cptCode || code?.serviceType || "—"}</span>
+                <span className="w-36 shrink-0 font-medium text-zinc-200">
+                  {formatHours(u.hours)}
+                  <span className="ml-1 text-xs font-normal text-zinc-500">({formatUnits(hoursToUnits(u.hours, mpu))})</span>
+                </span>
+                <span className="w-44 shrink-0">
+                  {u.billed ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500"
+                      title={u.billedDate ? `Billed ${fmtDay(u.billedDate)}` : "Billed"}
+                    >
+                      <Receipt className="h-3 w-3" />
+                      Billed{u.billedDate ? ` ${fmtDay(u.billedDate).replace(/, \d{4}$/, "")}` : ""}
+                      {u.billedAmount != null && <> · {formatMoney(u.billedAmount)}</>}
+                    </span>
+                  ) : (
+                    <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-500">
+                      Not billed
+                    </span>
+                  )}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-zinc-500">{u.note}</span>
+                {canEdit && (
+                  <span className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      title="Edit entry"
+                      onClick={() => {
+                        setEditingId(u.id);
+                        setForm({
+                          codeId: u.codeId,
+                          date: u.date,
+                          hours: String(round2(u.hours)),
+                          units: String(round2(hoursToUnits(u.hours, mpu))),
+                          enteredAs: u.enteredAs,
+                          note: u.note ?? "",
+                          billed: u.billed,
+                          billedDate: u.billedDate ?? today,
+                          billedAmount: u.billedAmount != null ? u.billedAmount.toFixed(2) : "",
+                        });
+                      }}
+                      className="rounded p-1 text-zinc-500 hover:text-zinc-300"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove entry"
+                      onClick={() => {
+                        if (confirm(`Remove ${formatHours(u.hours)} on ${fmtDay(u.date)}?`)) remove.mutate(u.id);
+                      }}
+                      className="rounded p-1 text-zinc-500 hover:text-red-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </span>
                 )}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-zinc-500">{u.note}</span>
-              {canEdit && (
-                <span className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    title="Edit entry"
-                    onClick={() => {
-                      setEditingId(u.id);
-                      const amt = u.enteredAs === "UNITS" ? hoursToUnits(u.hours, auth.minutesPerUnit) : u.hours;
-                      setForm({
-                        date: u.date,
-                        amount: String(round2(amt)),
-                        enteredAs: u.enteredAs,
-                        note: u.note ?? "",
-                        billed: u.billed,
-                        billedDate: u.billedDate ?? today,
-                        billedAmount: u.billedAmount != null ? u.billedAmount.toFixed(2) : "",
-                      });
-                    }}
-                    className="rounded p-1 text-zinc-500 hover:text-zinc-300"
-                  >
-                    <Edit2 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Remove entry"
-                    onClick={() => {
-                      if (confirm(`Remove ${formatHours(u.hours)} on ${fmtDay(u.date)}?`)) remove.mutate(u.id);
-                    }}
-                    className="rounded p-1 text-zinc-500 hover:text-red-500"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -714,59 +931,70 @@ function invoiceChip(g: TimesheetGroup) {
   return { text: "Invoiced, not paid", cls: "border-sky-500/30 bg-sky-500/15 text-sky-500" };
 }
 
-/** One line under the stats saying where the timesheet hours come from, or why there are none. */
+/** Where each code's timesheet hours come from, or why there are none. */
 export function TimesheetSourceNote({ auth }: { auth: Authorization }) {
-  const ts = auth.timesheet;
-  const services = ts.services.map(serviceLabel).join(" + ");
-  switch (ts.state) {
-    case "ok":
-      return (
-        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-          Includes {services} hours from the timesheet app ({ts.linkedName}).
-        </p>
-      );
-    case "not_linked":
-      return (
-        <p className="flex items-center gap-1.5 text-[11px] text-amber-500">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          This child isn&apos;t linked to the timesheet app yet, so only hours added by hand are counted.{" "}
-          <Link href="/authorizations?links=1" className="underline">Link children</Link>
-        </p>
-      );
-    case "unavailable":
-      return (
-        <p className="flex items-center gap-1.5 text-[11px] text-amber-500">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          The timesheet app couldn&apos;t be reached just now. Showing hours added by hand only; try again in a minute.
-        </p>
-      );
-    case "no_services":
-      return (
-        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-          <Info className="h-3.5 w-3.5 shrink-0" />
-          No timesheet service matches this code. Edit the authorization to choose which timesheet hours count.
-        </p>
-      );
-    case "off":
-      return (
-        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-          <Info className="h-3.5 w-3.5 shrink-0" />
-          Not pulling from timesheets for this authorization (hours added by hand only).
-        </p>
-      );
-    default:
-      return null;
+  const states = new Set(auth.codes.map((c) => c.timesheet.state));
+  const label = (c: AuthCode) => c.cptCode || c.serviceType || "Code";
+  const ok = auth.codes.filter((c) => c.timesheet.state === "ok");
+  const lines: React.ReactNode[] = [];
+
+  if (states.has("not_linked")) {
+    lines.push(
+      <p key="nl" className="flex items-center gap-1.5 text-[11px] text-amber-500">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        This child isn&apos;t linked to the timesheet app yet, so only hours added by hand are counted.{" "}
+        <Link href="/authorizations?links=1" className="underline">Link children</Link>
+      </p>,
+    );
   }
+  if (states.has("unavailable")) {
+    lines.push(
+      <p key="un" className="flex items-center gap-1.5 text-[11px] text-amber-500">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        The timesheet app couldn&apos;t be reached just now. Showing hours added by hand only; try again in a minute.
+      </p>,
+    );
+  }
+  if (ok.length > 0) {
+    lines.push(
+      <p key="ok" className="flex items-start gap-1.5 text-[11px] text-zinc-500">
+        <FileSpreadsheet className="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>
+          Includes timesheet hours ({ok[0].timesheet.linkedName}):{" "}
+          {ok.map((c) => `${label(c)} = ${c.timesheet.services.map(serviceLabel).join(" + ")}`).join("; ")}.
+        </span>
+      </p>,
+    );
+  }
+  for (const c of auth.codes) {
+    const t = c.timesheet;
+    const text =
+      t.state === "shared" && t.shared.length > 0
+        ? `${label(c)}: ${t.shared.map((x) => serviceLabel(x.service)).join(" + ")} hours are counted under ${t.shared[0].countedUnder} on this authorization.`
+        : t.state === "no_services"
+          ? `${label(c)}: no timesheet service matches this code. Edit the authorization to choose which hours count.`
+          : t.state === "off"
+            ? `${label(c)}: not pulling from timesheets (hours added by hand only).`
+            : null;
+    if (text) {
+      lines.push(
+        <p key={c.id} className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          {text}
+        </p>,
+      );
+    }
+  }
+  return lines.length ? <div className="space-y-0.5">{lines}</div> : null;
 }
 
-function TimesheetSection({ auth }: { auth: Authorization }) {
-  const t = auth.timesheet.totals;
+function TimesheetSection({ code }: { code: AuthCode }) {
+  const t = code.timesheet.totals;
   if (!t) return null;
   return (
     <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-        From the timesheet app · {auth.timesheet.services.map(serviceLabel).join(" + ")}
+        {codeTitle(code)} · from the timesheet app ({code.timesheet.services.map(serviceLabel).join(" + ")})
       </p>
       {t.groups.length === 0 ? (
         <p className="text-xs text-zinc-500">No timesheet hours for this child in these dates yet.</p>
@@ -781,7 +1009,7 @@ function TimesheetSection({ auth }: { auth: Authorization }) {
                 </span>
                 <span className="w-32 shrink-0 font-medium text-zinc-200">
                   {formatHours(g.hours)}
-                  <span className="ml-1 text-xs font-normal text-zinc-500">({formatUnits(hoursToUnits(g.hours, auth.minutesPerUnit))})</span>
+                  <span className="ml-1 text-xs font-normal text-zinc-500">({formatUnits(hoursToUnits(g.hours, code.minutesPerUnit))})</span>
                 </span>
                 <span className="w-40 shrink-0">
                   <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${chip.cls}`}>
@@ -804,6 +1032,50 @@ function TimesheetSection({ auth }: { auth: Authorization }) {
 
 /* ── One authorization card ── */
 
+function CodeRow({ auth, code, today }: { auth: Authorization; code: AuthCode; today: string }) {
+  const status = codeStatus(auth, code, today);
+  const remaining = round2(code.authorizedHours - code.usedHours);
+  const pct = code.authorizedHours > 0 ? Math.min(100, (code.usedHours / code.authorizedHours) * 100) : 0;
+  const barTone: AuthStatusTone =
+    remaining <= 0 ? "red" : status.tone === "gray" ? "gray" : remaining / code.authorizedHours < 0.2 ? "amber" : "green";
+  const mpu = code.minutesPerUnit;
+  return (
+    <tr className="border-b border-[var(--glass-border)] align-top last:border-0">
+      <td className="py-2.5 pr-3">
+        <span className="font-medium text-zinc-100">{code.cptCode || "—"}</span>
+        {code.serviceType && <span className="block text-xs text-zinc-500">{code.serviceType}</span>}
+        <span className="block text-[11px] text-zinc-500">
+          1 unit = {mpu} min{code.ratePerUnit != null && <> · {formatMoney(code.ratePerUnit)}/unit</>}
+        </span>
+        <div className="mt-1.5 h-1.5 w-28 overflow-hidden rounded-full bg-zinc-500/20" title={`${Math.round(pct)}% used`}>
+          <div className={`h-full rounded-full ${TONE_BAR[barTone]}`} style={{ width: `${pct}%` }} />
+        </div>
+      </td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200"><HoursAndUnits hours={code.authorizedHours} minutesPerUnit={mpu} /></td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200"><HoursAndUnits hours={code.usedHours} minutesPerUnit={mpu} /></td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200">
+        <HoursAndUnits hours={code.billedHours} minutesPerUnit={mpu} />
+        {code.billedAmount > 0 && <span className="block text-[11px] text-zinc-500">{formatMoney(code.billedAmount)}</span>}
+      </td>
+      <td className={`whitespace-nowrap px-3 py-2.5 text-right ${code.paidHours > 0 ? "text-emerald-500" : "text-zinc-200"}`}>
+        <HoursAndUnits hours={code.paidHours} minutesPerUnit={mpu} />
+        {code.paidAmount > 0 && <span className="block text-[11px] text-zinc-500">{formatMoney(code.paidAmount)}</span>}
+      </td>
+      <td
+        className={`whitespace-nowrap px-3 py-2.5 text-right ${
+          remaining <= 0 ? "text-red-500" : status.key === "low" ? "text-amber-500" : "text-zinc-200"
+        }`}
+      >
+        {remaining < 0 && <span className="block text-[11px]">over by</span>}
+        <HoursAndUnits hours={Math.abs(remaining)} minutesPerUnit={mpu} />
+      </td>
+      <td className="py-2.5 pl-3">
+        <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_BADGE[status.tone]}`}>{status.label}</span>
+      </td>
+    </tr>
+  );
+}
+
 export function AuthorizationCard({
   clientId,
   auth,
@@ -819,11 +1091,8 @@ export function AuthorizationCard({
 }) {
   const [open, setOpen] = useState(false);
   const today = clinicDayKey(new Date());
-  const status = authorizationStatus(auth, today);
+  const status = authStatus(auth, today);
   const remaining = round2(auth.authorizedHours - auth.usedHours);
-  const pct = auth.authorizedHours > 0 ? Math.min(100, (auth.usedHours / auth.authorizedHours) * 100) : 0;
-  const barTone: AuthStatusTone =
-    remaining <= 0 ? "red" : status.tone === "gray" ? "gray" : remaining / auth.authorizedHours < 0.2 ? "amber" : "green";
 
   const toggleActive = useMutation({
     mutationFn: () => send(`${API(clientId)}/${auth.id}`, "PATCH", { isActive: !auth.isActive }),
@@ -834,7 +1103,9 @@ export function AuthorizationCard({
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update"),
   });
 
-  const title = [auth.serviceType, auth.cptCode && `CPT ${auth.cptCode}`].filter(Boolean).join(" · ") || "Authorization";
+  const codeList = auth.codes.map((c) => c.cptCode || c.serviceType).filter(Boolean).join(", ");
+  const title = auth.authNumber ? `Auth # ${auth.authNumber}` : "Authorization";
+  const showPaidLine = auth.codes.some((c) => c.timesheet.state === "ok") && auth.billedHours - auth.paidHours > 0.004;
 
   return (
     <div className={`glass-card p-5 ${auth.isActive ? "" : "opacity-70"}`}>
@@ -846,9 +1117,7 @@ export function AuthorizationCard({
           </div>
           <p className="mt-1 text-xs text-zinc-500">
             {fmtDay(auth.startDate)} – {fmtDay(auth.endDate)}
-            {auth.authNumber && <> · Auth # {auth.authNumber}</>}
-            {" · "}1 unit = {auth.minutesPerUnit} min
-            {auth.ratePerUnit != null && <> · {formatMoney(auth.ratePerUnit)}/unit</>}
+            {codeList && <> · {auth.codes.length === 1 ? "Code" : `${auth.codes.length} codes`}: {codeList}</>}
           </p>
         </div>
         {canEdit && (
@@ -870,52 +1139,55 @@ export function AuthorizationCard({
         )}
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <Stat label="Authorized" hours={auth.authorizedHours} minutesPerUnit={auth.minutesPerUnit} />
-        <Stat label="Used" hours={auth.usedHours} minutesPerUnit={auth.minutesPerUnit} />
-        <Stat
-          label="Billed"
-          hours={auth.billedHours}
-          minutesPerUnit={auth.minutesPerUnit}
-          extra={auth.billedAmount > 0 ? formatMoney(auth.billedAmount) : undefined}
-        />
-        <Stat
-          label="Paid"
-          hours={auth.paidHours}
-          minutesPerUnit={auth.minutesPerUnit}
-          tone={auth.paidHours > 0 ? "text-emerald-500" : undefined}
-          extra={auth.paidAmount > 0 ? formatMoney(auth.paidAmount) : undefined}
-        />
-        <Stat
-          label={remaining < 0 ? "Over by" : "Remaining"}
-          hours={Math.abs(remaining)}
-          minutesPerUnit={auth.minutesPerUnit}
-          tone={remaining <= 0 ? "text-red-500" : status.key === "low" ? "text-amber-500" : undefined}
-        />
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[40rem] text-sm">
+          <thead>
+            <tr className="border-b border-[var(--glass-border)] text-left text-[11px] uppercase tracking-wide text-zinc-500">
+              <th className="pb-2 pr-3 font-medium">Code · Service</th>
+              <th className="px-3 pb-2 text-right font-medium">Authorized</th>
+              <th className="px-3 pb-2 text-right font-medium">Used</th>
+              <th className="px-3 pb-2 text-right font-medium">Billed</th>
+              <th className="px-3 pb-2 text-right font-medium">Paid</th>
+              <th className="px-3 pb-2 text-right font-medium">Remaining</th>
+              <th className="pb-2 pl-3 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {auth.codes.map((c) => <CodeRow key={c.id} auth={auth} code={c} today={today} />)}
+          </tbody>
+          {auth.codes.length > 1 && (
+            <tfoot>
+              <tr className="border-t border-[var(--glass-border)] text-zinc-300">
+                <td className="py-2 pr-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">All codes</td>
+                <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatHours(auth.authorizedHours)}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatHours(auth.usedHours)}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-right font-medium">
+                  {formatHours(auth.billedHours)}
+                  {auth.billedAmount > 0 && <span className="block text-[11px] font-normal text-zinc-500">{formatMoney(auth.billedAmount)}</span>}
+                </td>
+                <td className="whitespace-nowrap px-3 py-2 text-right font-medium">
+                  {formatHours(auth.paidHours)}
+                  {auth.paidAmount > 0 && <span className="block text-[11px] font-normal text-zinc-500">{formatMoney(auth.paidAmount)}</span>}
+                </td>
+                <td className={`whitespace-nowrap px-3 py-2 text-right font-medium ${remaining < 0 ? "text-red-500" : ""}`}>
+                  {remaining < 0 ? `over by ${formatHours(-remaining)}` : formatHours(remaining)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          )}
+        </table>
       </div>
 
-      <div className="mt-3">
-        <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-500/20">
-          <div className={`h-full rounded-full ${TONE_BAR[barTone]}`} style={{ width: `${pct}%` }} />
-        </div>
-        <p className="mt-1 text-[11px] text-zinc-500">
-          {Math.round(pct)}% used
-          {auth.unbilledHours > 0 && (
-            <span className="text-amber-500">
-              {" · "}
-              {formatHours(auth.unbilledHours)} used but not billed yet
-            </span>
-          )}
-          {auth.billedHours - auth.paidHours > 0.004 && auth.timesheet.state === "ok" && (
-            <span className="text-sky-500">
-              {" · "}
-              {formatHours(round2(auth.billedHours - auth.paidHours))} billed, not paid yet
-            </span>
-          )}
+      {(auth.unbilledHours > 0 || showPaidLine) && (
+        <p className="mt-2 text-[11px]">
+          {auth.unbilledHours > 0 && <span className="text-amber-500">{formatHours(auth.unbilledHours)} used but not billed yet</span>}
+          {auth.unbilledHours > 0 && showPaidLine && <span className="text-zinc-500"> · </span>}
+          {showPaidLine && <span className="text-sky-500">{formatHours(round2(auth.billedHours - auth.paidHours))} billed, not paid yet</span>}
         </p>
-        <div className="mt-1">
-          <TimesheetSourceNote auth={auth} />
-        </div>
+      )}
+      <div className="mt-1">
+        <TimesheetSourceNote auth={auth} />
       </div>
 
       {auth.notes && <p className="mt-3 whitespace-pre-wrap text-xs text-zinc-400">{auth.notes}</p>}
@@ -929,7 +1201,7 @@ export function AuthorizationCard({
         {open ? "Hide hours used & billed" : "Hours used & billed"}
         {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
-      {open && <TimesheetSection auth={auth} />}
+      {open && auth.codes.map((c) => <TimesheetSection key={c.id} code={c} />)}
       {open && <UsageSection clientId={clientId} auth={auth} canEdit={canEdit} onChanged={onChanged} />}
     </div>
   );
@@ -951,11 +1223,14 @@ export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; can
     },
   });
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ["authorizations", clientId] });
+  // Prefix match: also refreshes the clinic-wide list.
+  const refresh = () => qc.invalidateQueries({ queryKey: ["authorizations"] });
 
   const save = useMutation({
     mutationFn: (f: AuthForm) =>
-      formFor && formFor !== "new" ? send(`${API(clientId)}/${formFor.id}`, "PATCH", f) : send(API(clientId), "POST", f),
+      formFor && formFor !== "new"
+        ? send(`${API(clientId)}/${formFor.id}`, "PATCH", authPayload(f))
+        : send(API(clientId), "POST", authPayload(f)),
     onSuccess: () => {
       toast.success(formFor && formFor !== "new" ? "Authorization updated" : "Authorization added");
       setFormFor(null);
@@ -976,7 +1251,8 @@ export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; can
           </h3>
           <p className="mt-1 flex items-center gap-1 text-xs text-zinc-500">
             <Info className="h-3.5 w-3.5" />
-            Approved codes and hours per period. Hours used, billed and paid come from the timesheet app automatically.
+            Each authorization lists its approved codes in hours and units. Hours used, billed and paid come from the
+            timesheet app automatically.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -1019,7 +1295,7 @@ export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; can
       ) : visible.length === 0 ? (
         <div className="glass-card p-10 text-center">
           <p className="text-sm text-zinc-400">No {data.length > 0 ? "active " : ""}authorizations yet.</p>
-          {canEdit && <p className="mt-1 text-xs text-zinc-500">Use “Add authorization” to record an approval period and its hours.</p>}
+          {canEdit && <p className="mt-1 text-xs text-zinc-500">Use “Add authorization” to record an approval period and its codes.</p>}
         </div>
       ) : (
         <div className="space-y-3">

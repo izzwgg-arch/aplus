@@ -88,6 +88,32 @@ export function servicesFor(a: { cptCode: string | null; serviceType: string | n
   return { services: choice, automatic: false };
 }
 
+/**
+ * Within one authorization each timesheet service is counted ONCE, by the
+ * first code (in order) that lists it — e.g. 97151 and 97152 both map to
+ * Assessment, and counting those hours under both would double them. A later
+ * code that lists the same service skips it and says which code counts it.
+ */
+export function assignServices<
+  T extends { id: string; cptCode: string | null; serviceType: string | null; timesheetServices: string | null },
+>(codes: T[]) {
+  const claimed = new Map<string, string>();
+  return codes.map((c) => {
+    const { services, automatic } = servicesFor(c);
+    const own: TimesheetServiceKey[] = [];
+    const shared: { service: TimesheetServiceKey; countedUnder: string }[] = [];
+    for (const svc of services) {
+      const by = claimed.get(svc);
+      if (by) shared.push({ service: svc, countedUnder: by });
+      else {
+        claimed.set(svc, c.cptCode?.trim() || c.serviceType?.trim() || "another code");
+        own.push(svc);
+      }
+    }
+    return { id: c.id, services: own, automatic, shared };
+  });
+}
+
 /* ── Feed shape (mirrors the Management route's response) ── */
 
 export type FeedRow = {

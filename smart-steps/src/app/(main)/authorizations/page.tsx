@@ -8,7 +8,6 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, FileSpreadsheet, Link2
 import { usePermissions } from "@/hooks/usePermissions";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
-  authorizationStatus,
   dateOnlyToStored,
   formatHours,
   formatMoney,
@@ -21,6 +20,8 @@ import {
   API,
   AuthorizationCard,
   AuthorizationForm,
+  authPayload,
+  codeStatus,
   emptyAuthForm,
   formFromAuth,
   send,
@@ -191,6 +192,7 @@ function TimesheetLinksPanel({ canEdit, startOpen, onChanged }: { canEdit: boole
  * (view: smartsteps.clients.view.all, change: smartsteps.clients.edit.all).
  */
 
+/** The table shows one line per approved code; expanding one shows its whole authorization. */
 type Row = Authorization & { clientName: string; clientArchived: boolean };
 
 type StatusFilter = "active" | "attention" | "unbilled" | "all";
@@ -287,13 +289,13 @@ export default function AuthorizationsPage() {
 
   const save = useMutation({
     mutationFn: ({ clientId, id, form }: { clientId: string; id?: string; form: AuthForm }) =>
-      id ? send(`${API(clientId)}/${id}`, "PATCH", form) : send(API(clientId), "POST", form),
+      id ? send(`${API(clientId)}/${id}`, "PATCH", authPayload(form)) : send(API(clientId), "POST", authPayload(form)),
     onSuccess: (saved, vars) => {
       toast.success(vars.id ? "Authorization updated" : "Authorization added");
       setEditing(null);
       setAdding(false);
       setNewClientId("");
-      setExpanded(saved.id);
+      setExpanded(saved.codes[0] ? `${saved.id}:${saved.codes[0].id}` : null);
       refresh();
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save"),
@@ -302,31 +304,41 @@ export default function AuthorizationsPage() {
   const today = clinicDayKey(new Date());
 
   const withStatus = useMemo(
-    () => data.map((a) => ({ ...a, status: authorizationStatus(a, today) })),
+    () =>
+      data.flatMap((a) =>
+        a.codes.map((c) => ({ auth: a, code: c, key: `${a.id}:${c.id}`, status: codeStatus(a, c, today) })),
+      ),
     [data, today],
   );
 
   const codes = useMemo(
-    () => Array.from(new Set(data.map((a) => a.cptCode).filter((c): c is string => !!c))).sort(),
+    () =>
+      Array.from(new Set(data.flatMap((a) => a.codes.map((c) => c.cptCode)).filter((c): c is string => !!c))).sort(),
     [data],
   );
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return withStatus
-      .filter((a) => {
-        const live = a.isActive && !["expired", "expired_over"].includes(a.status.key);
+      .filter(({ auth: a, code: c, status }) => {
+        const live = a.isActive && !["expired", "expired_over"].includes(status.key);
         if (statusFilter === "active" && !live) return false;
-        if (statusFilter === "attention" && !(a.isActive && ATTENTION_KEYS.has(a.status.key))) return false;
-        if (statusFilter === "unbilled" && !(a.unbilledHours > 0)) return false;
-        if (code && a.cptCode !== code) return false;
+        if (statusFilter === "attention" && !(a.isActive && ATTENTION_KEYS.has(status.key))) return false;
+        if (statusFilter === "unbilled" && !(c.unbilledHours > 0)) return false;
+        if (code && c.cptCode !== code) return false;
         if (q) {
-          const hay = [a.clientName, a.cptCode, a.serviceType, a.authNumber].filter(Boolean).join(" ").toLowerCase();
+          const hay = [a.clientName, c.cptCode, c.serviceType, a.authNumber].filter(Boolean).join(" ").toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       })
-      .sort((x, y) => x.clientName.localeCompare(y.clientName, undefined, { sensitivity: "base" }) || y.endDate.localeCompare(x.endDate));
+      .sort(
+        (x, y) =>
+          x.auth.clientName.localeCompare(y.auth.clientName, undefined, { sensitivity: "base" }) ||
+          y.auth.endDate.localeCompare(x.auth.endDate) ||
+          x.auth.id.localeCompare(y.auth.id) ||
+          x.auth.codes.indexOf(x.code) - y.auth.codes.indexOf(y.code),
+      );
   }, [withStatus, statusFilter, code, search]);
 
   const totals = useMemo(() => {
@@ -335,15 +347,16 @@ export default function AuthorizationsPage() {
     let billedAmount = 0;
     let paidAmount = 0;
     let unbilled = 0;
-    for (const a of rows) {
-      authorized += a.authorizedHours;
-      used += a.usedHours;
-      billedAmount += a.billedAmount;
-      paidAmount += a.paidAmount;
-      unbilled += a.unbilledHours;
+    for (const { code: c } of rows) {
+      authorized += c.authorizedHours;
+      used += c.usedHours;
+      billedAmount += c.billedAmount;
+      paidAmount += c.paidAmount;
+      unbilled += c.unbilledHours;
     }
     return {
-      children: new Set(rows.map((a) => a.clientId)).size,
+      children: new Set(rows.map((r) => r.auth.clientId)).size,
+      authorizations: new Set(rows.map((r) => r.auth.id)).size,
       authorized: round2(authorized),
       used: round2(used),
       billedAmount: round2(billedAmount),
@@ -421,7 +434,7 @@ export default function AuthorizationsPage() {
       {canView && <TimesheetLinksPanel canEdit={canEdit} startOpen={linksOpen} onChanged={refresh} />}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
-        <Tile label="Children" value={String(totals.children)} sub={`${rows.length} authorization${rows.length === 1 ? "" : "s"}`} />
+        <Tile label="Children" value={String(totals.children)} sub={`${totals.authorizations} authorization${totals.authorizations === 1 ? "" : "s"} · ${rows.length} code${rows.length === 1 ? "" : "s"}`} />
         <Tile label="Authorized" value={formatHours(totals.authorized)} />
         <Tile label="Used" value={formatHours(totals.used)} />
         <Tile label="Billed" value={formatMoney(totals.billedAmount)} />
@@ -499,13 +512,14 @@ export default function AuthorizationsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((a) => {
-                const remaining = round2(a.authorizedHours - a.usedHours);
-                const open = expanded === a.id;
+              {rows.map(({ auth: a, code: c, key, status }) => {
+                const remaining = round2(c.authorizedHours - c.usedHours);
+                const open = expanded === key;
+                const mpu = c.minutesPerUnit;
                 return (
-                  <Fragment key={a.id}>
+                  <Fragment key={key}>
                     <tr
-                      onClick={() => setExpanded(open ? null : a.id)}
+                      onClick={() => setExpanded(open ? null : key)}
                       className={`cursor-pointer border-b border-[var(--glass-border)] hover:bg-white/5 ${a.isActive ? "" : "opacity-60"}`}
                     >
                       <td className="px-3 py-2.5">
@@ -521,38 +535,38 @@ export default function AuthorizationsPage() {
                         </span>
                       </td>
                       <td className="px-3 py-2.5">
-                        <span className="font-medium text-zinc-200">{a.cptCode || "—"}</span>
-                        {a.serviceType && <span className="block text-xs text-zinc-500">{a.serviceType}</span>}
+                        <span className="font-medium text-zinc-200">{c.cptCode || "—"}</span>
+                        {c.serviceType && <span className="block text-xs text-zinc-500">{c.serviceType}</span>}
                         {a.authNumber && <span className="block text-[11px] text-zinc-500">Auth # {a.authNumber}</span>}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-zinc-400">
                         {fmtDay(a.startDate)} – {fmtDay(a.endDate)}
                       </td>
-                      <HoursCell hours={a.authorizedHours} minutesPerUnit={a.minutesPerUnit} />
-                      <HoursCell hours={a.usedHours} minutesPerUnit={a.minutesPerUnit} />
+                      <HoursCell hours={c.authorizedHours} minutesPerUnit={mpu} />
+                      <HoursCell hours={c.usedHours} minutesPerUnit={mpu} />
                       <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200">
-                        {formatHours(a.billedHours)}
+                        {formatHours(c.billedHours)}
                         <span className="block text-[11px] text-zinc-500">
-                          {a.billedAmount > 0 ? formatMoney(a.billedAmount) : "—"}
+                          {c.billedAmount > 0 ? formatMoney(c.billedAmount) : "—"}
                         </span>
-                        {a.unbilledHours > 0 && (
-                          <span className="block text-[11px] text-amber-500">{formatHours(a.unbilledHours)} not billed</span>
+                        {c.unbilledHours > 0 && (
+                          <span className="block text-[11px] text-amber-500">{formatHours(c.unbilledHours)} not billed</span>
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200">
-                        {formatHours(a.paidHours)}
-                        <span className="block text-[11px] text-zinc-500">{a.paidAmount > 0 ? formatMoney(a.paidAmount) : "—"}</span>
+                        {formatHours(c.paidHours)}
+                        <span className="block text-[11px] text-zinc-500">{c.paidAmount > 0 ? formatMoney(c.paidAmount) : "—"}</span>
                       </td>
                       <HoursCell
                         hours={remaining}
-                        minutesPerUnit={a.minutesPerUnit}
-                        tone={remaining <= 0 ? "text-red-500" : a.status.key === "low" ? "text-amber-500" : undefined}
+                        minutesPerUnit={mpu}
+                        tone={remaining <= 0 ? "text-red-500" : status.key === "low" ? "text-amber-500" : undefined}
                       />
                       <td className="px-3 py-2.5">
-                        <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_TEXT[a.status.tone]}`}>
-                          {a.status.label}
+                        <span className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE_TEXT[status.tone]}`}>
+                          {status.label}
                         </span>
-                        {a.timesheet.state === "not_linked" && (
+                        {c.timesheet.state === "not_linked" && (
                           <span className="mt-1 block whitespace-nowrap text-[11px] text-amber-500">Not linked to timesheets</span>
                         )}
                       </td>

@@ -296,46 +296,64 @@ model ParentTrainingGoal {
 // noon UTC (see src/lib/clinicTime.ts). Hours used are entered by hand for now
 // (ClientAuthorizationUsage) — nothing is pulled from sessions yet.
 model ClientAuthorization {
-  id              String                     @id @default(cuid())
-  clientId        String
-  startDate       DateTime
-  endDate         DateTime
-  cptCode         String?
-  serviceType     String?
-  authorizedHours Float
-  enteredAs       String                     @default("HOURS") // HOURS | UNITS
-  minutesPerUnit  Int                        @default(15)
-  ratePerUnit     Float? // dollars billed per unit; pre-fills a usage line's billed amount
-  timesheetServices String? // NULL = automatic from CPT code, "NONE" = off, else comma list of timesheet services
-  authNumber      String?
-  notes           String?
-  isActive        Boolean                    @default(true)
-  createdById     String?
-  createdAt       DateTime                   @default(now())
-  updatedAt       DateTime                   @updatedAt
-  client          Client                     @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  usage           ClientAuthorizationUsage[]
+  id          String                     @id @default(cuid())
+  clientId    String
+  startDate   DateTime
+  endDate     DateTime
+  authNumber  String?
+  notes       String?
+  isActive    Boolean                    @default(true)
+  createdById String?
+  createdAt   DateTime                   @default(now())
+  updatedAt   DateTime                   @updatedAt
+  client      Client                     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  codes       ClientAuthorizationCode[]
+  usage       ClientAuthorizationUsage[]
 
   @@index([clientId])
 }
 
-// One manually entered chunk of hours used against an authorization.
+// One approved CPT code on an authorization, with its own amount. Amounts
+// are stored in HOURS; enteredAs + minutesPerUnit drive how they are shown.
+model ClientAuthorizationCode {
+  id                String                     @id @default(cuid())
+  authorizationId   String
+  cptCode           String?
+  serviceType       String?
+  authorizedHours   Float
+  enteredAs         String                     @default("HOURS") // HOURS | UNITS
+  minutesPerUnit    Int                        @default(15)
+  ratePerUnit       Float? // dollars billed per unit; pre-fills a usage line's billed amount
+  timesheetServices String? // NULL = automatic from CPT code, "NONE" = off, else comma list of timesheet services
+  sortOrder         Int                        @default(0)
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+  authorization     ClientAuthorization        @relation(fields: [authorizationId], references: [id], onDelete: Cascade)
+  usage             ClientAuthorizationUsage[]
+
+  @@index([authorizationId])
+}
+
+// One manually entered chunk of hours used against one code of an authorization.
 model ClientAuthorizationUsage {
-  id              String              @id @default(cuid())
+  id              String                  @id @default(cuid())
   authorizationId String
+  codeId          String
   date            DateTime
   hours           Float
-  enteredAs       String              @default("HOURS") // HOURS | UNITS
+  enteredAs       String                  @default("HOURS") // HOURS | UNITS
   note            String?
-  billed          Boolean             @default(false)
+  billed          Boolean                 @default(false)
   billedDate      DateTime? // date-only, noon UTC
   billedAmount    Float? // dollars
   createdById     String?
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
-  authorization   ClientAuthorization @relation(fields: [authorizationId], references: [id], onDelete: Cascade)
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  authorization   ClientAuthorization     @relation(fields: [authorizationId], references: [id], onDelete: Cascade)
+  code            ClientAuthorizationCode @relation(fields: [codeId], references: [id], onDelete: Cascade)
 
   @@index([authorizationId])
+  @@index([codeId])
 }
 
 // Measurable ABA target

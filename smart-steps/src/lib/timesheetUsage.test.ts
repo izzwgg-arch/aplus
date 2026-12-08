@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  assignServices,
   defaultServicesFor,
   exactNameMatch,
   nameSimilarity,
@@ -116,4 +117,16 @@ test("totals: period, services and child filter; invoiced, paid, not invoiced", 
   );
   assert.equal(t.groups[3].invoiceNumber, "INV-1");
   assert.equal(t.groups[3].lastPaymentDate, "2026-11-20");
+});
+
+test("a timesheet service is counted under only one code per authorization", () => {
+  const r = assignServices([
+    { id: "a", cptCode: "97151", serviceType: null, timesheetServices: null },
+    { id: "b", cptCode: "97152", serviceType: null, timesheetServices: null },
+    { id: "c", cptCode: "97153", serviceType: null, timesheetServices: null },
+  ]);
+  assert.deepEqual(r[0].services, ["Assessment", "TreatmentPlanning"]);
+  assert.deepEqual(r[1].services, []);
+  assert.deepEqual(r[1].shared, [{ service: "Assessment", countedUnder: "97151" }]);
+  assert.deepEqual(r[2].services, ["DirectCare"]);
 });

@@ -2506,6 +2506,45 @@ hundreds of timesheet lines and zero Tracker sessions).
   DRAFT and the last payment was entered 2026-10-14, so Paid reads ~$0 for
   recent periods until payments are recorded there.
 
+**Several CPT codes per authorization, in hours AND units (2026-12-08).**
+Asked as "every authorization should have an option of all cpt codes not one
+code and we should be able to put in hrs and units". An authorization is now
+the period + auth # + notes; its approved codes are rows of
+`ClientAuthorizationCode` (cptCode, serviceType, authorizedHours, enteredAs,
+minutesPerUnit, ratePerUnit, timesheetServices, sortOrder). Every hand-entered
+usage line carries `codeId`. Migration `20261208200000_authorization_codes`
+copies any single-code authorization into one code row (`mig_` + auth id),
+points its usage lines at it, then DROPS the per-code columns from
+`ClientAuthorization` (production had 0 authorizations at the time).
+
+- **Form:** a line per code with **Hours and Units side by side** — typing
+  either fills the other (`counterpartAmount()`); the one typed last is saved
+  (`enteredAs`). "Add a code" buttons for every ABA code not yet listed
+  (97151–97158) plus "Other". Minutes per unit, rate and timesheet services
+  are per code. The hand-entry form picks the code and also has Hours + Units.
+- **API:** POST/PATCH take `codes: [...]` (1–20, no CPT code twice, each line
+  needs a code or a service and an amount). PATCH updates lines with an `id`,
+  adds lines without one, deletes lines left out — **refused** (400) for a
+  code that has hand-entered hours, which would vanish with it. Usage POST
+  needs `codeId` unless the authorization has exactly one code.
+- **Card:** a table, one row per code (authorized / used / billed / paid /
+  remaining in hours with units under, its own status), plus an "All codes"
+  total row. The header status is the most urgent code's
+  (`mostUrgentStatus()`), named when there are several ("97151: Over by 6 hrs").
+  The clinic-wide page lists **one row per code**; expanding a row shows its
+  whole authorization.
+- **Timesheet hours are counted under ONE code per authorization**
+  (`assignServices()`): 97151 and 97152 both map to Assessment, so the first
+  code listed takes those hours and the other says "counted under 97151"
+  (state `shared`) instead of doubling them. Across different authorizations
+  with overlapping periods nothing is de-duplicated (unchanged).
+- Verified 2026-12-08 on a throwaway PGlite DB: HEAD schema + legacy rows +
+  the migration twice = schema (`migrate diff` empty), data copied and usage
+  re-pointed; in the running app against the live timesheet feed: add/remove
+  codes, units<->hours both ways, duplicate / empty / no-amount / no-name
+  400s, removing a code with hand hours refused, usage in units on a chosen
+  code, and the 97151/97152 shared case.
+
 Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 `/api/clients/...` without the `/smart-steps` prefix (and its route only
 admits users with a ClientAssignment), so that tab likely cannot load in

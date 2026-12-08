@@ -8,7 +8,7 @@
  * No new permission keys, so nothing has to be seeded.
  */
 import { NextResponse } from "next/server";
-import type { ClientAuthorization, ClientAuthorizationUsage } from "@prisma/client";
+import type { ClientAuthorization, ClientAuthorizationCode, ClientAuthorizationUsage } from "@prisma/client";
 import { requireSession, type SessionUser } from "@/lib/session";
 import { requirePermissionResponse } from "@/lib/permissions";
 import {
@@ -23,7 +23,14 @@ import {
   usageTotals,
   type AmountUnit,
 } from "@/lib/authorizations";
-import { normalizeServiceChoice, resolveLink, servicesFor, timesheetTotals, type TimesheetTotals } from "@/lib/timesheetUsage";
+import {
+  assignServices,
+  normalizeServiceChoice,
+  resolveLink,
+  timesheetTotals,
+  type TimesheetServiceKey,
+  type TimesheetTotals,
+} from "@/lib/timesheetUsage";
 import { getTimesheetFeed } from "@/lib/timesheetFeed";
 
 export const VIEW_PERMISSION = "smartsteps.clients.view.all";
@@ -54,43 +61,82 @@ function positiveAmount(value: unknown): number | null {
   return Number.isFinite(n) && n > 0 && n < 100000 ? n : null;
 }
 
-export type AuthorizationInput = {
-  startDate: Date;
-  endDate: Date;
+/** At most this many codes on one authorization. */
+export const MAX_CODES = 20;
+
+export type CodeInput = {
+  /** Set when editing an existing code; absent for a new one. */
+  id: string | null;
   cptCode: string | null;
   serviceType: string | null;
   authorizedHours: number;
   enteredAs: AmountUnit;
   minutesPerUnit: number;
   ratePerUnit: number | null;
+  timesheetServices: string | null;
+  sortOrder: number;
+};
+
+export type AuthorizationInput = {
+  startDate: Date;
+  endDate: Date;
   authNumber: string | null;
   notes: string | null;
   isActive: boolean;
-  timesheetServices: string | null;
+  codes: CodeInput[];
 };
+
+function parseCode(raw: unknown, index: number): CodeInput | string {
+  if (!raw || typeof raw !== "object") return "Invalid code line.";
+  const c = raw as Record<string, unknown>;
+  const cptCode = optionalText(c.cptCode, 40);
+  const serviceType = optionalText(c.serviceType, 120);
+  const name = cptCode ?? serviceType ?? `line ${index + 1}`;
+  if (!cptCode && !serviceType) return `Line ${index + 1}: enter a CPT code or a service.`;
+  const amount = positiveAmount(c.amount);
+  if (amount === null) return `${name}: enter how many hours or units were authorized.`;
+  const enteredAs = normalizeUnit(c.enteredAs);
+  const minutesPerUnit = normalizeMinutesPerUnit(c.minutesPerUnit);
+  return {
+    id: typeof c.id === "string" && c.id ? c.id : null,
+    cptCode,
+    serviceType,
+    authorizedHours: toHours(amount, enteredAs, minutesPerUnit),
+    enteredAs,
+    minutesPerUnit,
+    ratePerUnit: parseMoney(c.ratePerUnit) || null,
+    timesheetServices: normalizeServiceChoice(c.timesheetServices),
+    sortOrder: index,
+  };
+}
 
 /** Validates a full authorization form (create, or edit with every field). */
 export function parseAuthorizationBody(body: Record<string, unknown>): AuthorizationInput | string {
   if (!isDateOnly(body.startDate)) return "Start date is required.";
   if (!isDateOnly(body.endDate)) return "End date is required.";
   if (body.endDate < body.startDate) return "End date must be on or after the start date.";
-  const amount = positiveAmount(body.amount);
-  if (amount === null) return "Enter how many hours or units were authorized.";
-  const enteredAs = normalizeUnit(body.enteredAs);
-  const minutesPerUnit = normalizeMinutesPerUnit(body.minutesPerUnit);
+  if (!Array.isArray(body.codes) || body.codes.length === 0) return "Add at least one CPT code.";
+  if (body.codes.length > MAX_CODES) return `At most ${MAX_CODES} codes on one authorization.`;
+
+  const codes: CodeInput[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < body.codes.length; i++) {
+    const c = parseCode(body.codes[i], i);
+    if (typeof c === "string") return c;
+    if (c.cptCode) {
+      const key = c.cptCode.toUpperCase();
+      if (seen.has(key)) return `${c.cptCode} is listed twice. Put all of its hours on one line.`;
+      seen.add(key);
+    }
+    codes.push(c);
+  }
   return {
     startDate: dateOnlyToStored(body.startDate),
     endDate: dateOnlyToStored(body.endDate),
-    cptCode: optionalText(body.cptCode, 40),
-    serviceType: optionalText(body.serviceType, 120),
-    authorizedHours: toHours(amount, enteredAs, minutesPerUnit),
-    enteredAs,
-    minutesPerUnit,
-    ratePerUnit: parseMoney(body.ratePerUnit) || null,
     authNumber: optionalText(body.authNumber, 80),
     notes: optionalText(body.notes),
     isActive: body.isActive === undefined ? true : body.isActive !== false,
-    timesheetServices: normalizeServiceChoice(body.timesheetServices),
+    codes,
   };
 }
 
@@ -134,57 +180,120 @@ export function parseUsageBody(body: Record<string, unknown>, minutesPerUnit: nu
   };
 }
 
-type AuthWithUsage = ClientAuthorization & { usage: ClientAuthorizationUsage[] };
+/**
+ * Which code a usage line goes on: the one named in the body, or the only
+ * code when the authorization has exactly one. Null when it cannot be told.
+ */
+export function pickUsageCode<T extends { id: string }>(codes: T[], requested: unknown): T | null {
+  if (typeof requested === "string" && requested) return codes.find((c) => c.id === requested) ?? null;
+  return codes.length === 1 ? codes[0] : null;
+}
 
-export type TimesheetState = "ok" | "not_linked" | "off" | "no_services" | "unavailable" | "not_configured";
+/** Prisma include that loads everything serializeAuthorization needs. */
+export const AUTH_INCLUDE = {
+  codes: { orderBy: [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }] },
+  usage: true,
+};
 
-export type AuthorizationTimesheet = {
+type AuthWithCodes = ClientAuthorization & { codes: ClientAuthorizationCode[]; usage: ClientAuthorizationUsage[] };
+
+export type TimesheetState = "ok" | "not_linked" | "off" | "no_services" | "shared" | "unavailable" | "not_configured";
+
+export type CodeTimesheet = {
   state: TimesheetState;
-  services: string[];
+  /** Services counted under THIS code. */
+  services: TimesheetServiceKey[];
   automatic: boolean;
+  /** Services this code lists that another code on the same authorization already counts. */
+  shared: { service: TimesheetServiceKey; countedUnder: string }[];
   linkedName: string | null;
   linkedHow: "manual" | "name" | null;
   totals: TimesheetTotals | null;
 };
 
+type Totals = {
+  usedHours: number;
+  billedHours: number;
+  unbilledHours: number;
+  billedAmount: number;
+  paidHours: number;
+  paidAmount: number;
+};
+
+function sumTotals(items: Totals[]): Totals {
+  const t = { usedHours: 0, billedHours: 0, unbilledHours: 0, billedAmount: 0, paidHours: 0, paidAmount: 0 };
+  for (const i of items) {
+    t.usedHours += i.usedHours;
+    t.billedHours += i.billedHours;
+    t.unbilledHours += i.unbilledHours;
+    t.billedAmount += i.billedAmount;
+    t.paidHours += i.paidHours;
+    t.paidAmount += i.paidAmount;
+  }
+  return {
+    usedHours: round2(t.usedHours),
+    billedHours: round2(t.billedHours),
+    unbilledHours: round2(t.unbilledHours),
+    billedAmount: round2(t.billedAmount),
+    paidHours: round2(t.paidHours),
+    paidAmount: round2(t.paidAmount),
+  };
+}
+
 /**
- * One authorization for the API. Totals start as the hand-entered lines only;
+ * One authorization for the API: its period, its codes (each with its own
+ * authorized / used / billed / paid numbers) and the authorization's totals
+ * across codes. Numbers start as the hand-entered lines only;
  * attachTimesheetUsage() adds the timesheet app's hours on top.
  */
-export function serializeAuthorization(a: AuthWithUsage) {
-  const totals = usageTotals(a.usage);
-  const { services, automatic } = servicesFor(a);
+export function serializeAuthorization(a: AuthWithCodes) {
+  const assigned = assignServices(a.codes);
+  const codes = a.codes.map((c, i) => {
+    const lines = a.usage.filter((u) => u.codeId === c.id);
+    const manual = usageTotals(lines);
+    return {
+      id: c.id,
+      cptCode: c.cptCode,
+      serviceType: c.serviceType,
+      authorizedHours: c.authorizedHours,
+      enteredAs: normalizeUnit(c.enteredAs),
+      minutesPerUnit: c.minutesPerUnit,
+      ratePerUnit: c.ratePerUnit,
+      timesheetServices: c.timesheetServices,
+      usedHours: manual.usedHours,
+      billedHours: manual.billedHours,
+      unbilledHours: manual.unbilledHours,
+      billedAmount: manual.billedAmount,
+      paidHours: 0,
+      paidAmount: 0,
+      manual,
+      timesheet: {
+        state: "not_configured",
+        services: assigned[i].services,
+        automatic: assigned[i].automatic,
+        shared: assigned[i].shared,
+        linkedName: null,
+        linkedHow: null,
+        totals: null,
+      } as CodeTimesheet,
+    };
+  });
   return {
     id: a.id,
     clientId: a.clientId,
     startDate: storedToDateOnly(a.startDate),
     endDate: storedToDateOnly(a.endDate),
-    cptCode: a.cptCode,
-    serviceType: a.serviceType,
-    authorizedHours: a.authorizedHours,
-    enteredAs: normalizeUnit(a.enteredAs),
-    minutesPerUnit: a.minutesPerUnit,
-    ratePerUnit: a.ratePerUnit,
     authNumber: a.authNumber,
     notes: a.notes,
     isActive: a.isActive,
-    timesheetServices: a.timesheetServices,
-    ...totals,
-    paidHours: 0,
-    paidAmount: 0,
-    manual: totals,
-    timesheet: {
-      state: "not_configured",
-      services,
-      automatic,
-      linkedName: null,
-      linkedHow: null,
-      totals: null,
-    } as AuthorizationTimesheet,
+    authorizedHours: round2(codes.reduce((n, c) => n + c.authorizedHours, 0)),
+    ...sumTotals(codes),
+    codes,
     usage: [...a.usage]
       .sort((x, y) => y.date.getTime() - x.date.getTime() || y.createdAt.getTime() - x.createdAt.getTime())
       .map((u) => ({
         id: u.id,
+        codeId: u.codeId,
         date: storedToDateOnly(u.date),
         hours: u.hours,
         enteredAs: normalizeUnit(u.enteredAs),
@@ -199,16 +308,17 @@ export function serializeAuthorization(a: AuthWithUsage) {
 }
 
 export type SerializedAuthorization = ReturnType<typeof serializeAuthorization>;
+type SerializedCode = SerializedAuthorization["codes"][number];
 
 type ChildForLink = { id: string; name: string; timesheetClientId: string | null };
 
 /**
- * Adds hours from the Management platform's timesheets to each authorization:
- * used (every timesheet line in the period for the authorization's services),
- * billed (lines on a live invoice) and paid (lines on a PAID invoice). Combined
- * totals = hand-entered lines + timesheet lines. Never throws: if the
- * timesheet app cannot be reached, each authorization says so and keeps its
- * hand-entered totals.
+ * Adds hours from the Management platform's timesheets to each code of each
+ * authorization: used (every timesheet line in the period for the code's
+ * services), billed (lines on a live invoice) and paid (lines on a PAID
+ * invoice). Combined = hand-entered lines + timesheet lines, then summed up
+ * to the authorization. Never throws: if the timesheet app cannot be reached,
+ * each code says so and keeps its hand-entered totals.
  */
 export async function attachTimesheetUsage<T extends SerializedAuthorization>(
   list: T[],
@@ -218,47 +328,47 @@ export async function attachTimesheetUsage<T extends SerializedAuthorization>(
   const from = list.reduce((m, a) => (a.startDate < m ? a.startDate : m), list[0].startDate);
   const to = list.reduce((m, a) => (a.endDate > m ? a.endDate : m), list[0].endDate);
 
-  // First call: the window with every child (cached), so links can be
-  // resolved against the timesheet app's own client list.
+  // The window with every child (cached), so links can be resolved against
+  // the timesheet app's own client list.
   const result = await getTimesheetFeed(from, to);
-  if (!result.ok) {
-    return list.map((a) => ({ ...a, timesheet: { ...a.timesheet, state: result.reason } }));
-  }
-  const { feed } = result;
-  const byChild = new Map(children.map((c) => [c.id, resolveLink(c, feed.clients)]));
+  const feed = result.ok ? result.feed : null;
+  const byChild = feed ? new Map(children.map((c) => [c.id, resolveLink(c, feed.clients)])) : new Map();
 
   return list.map((a) => {
     const link = byChild.get(a.clientId) ?? { client: null, how: null };
-    const base = a.timesheet;
-    if (base.services.length === 0) {
-      return { ...a, timesheet: { ...base, state: base.automatic ? "no_services" : "off" } as AuthorizationTimesheet };
-    }
-    if (!link.client) {
-      return { ...a, timesheet: { ...base, state: "not_linked" } as AuthorizationTimesheet };
-    }
-    const ts = timesheetTotals(feed.rows, feed.invoices, {
-      timesheetClientId: link.client.id,
-      services: base.services,
-      startDate: a.startDate,
-      endDate: a.endDate,
+    const codes: SerializedCode[] = a.codes.map((c) => {
+      const base = c.timesheet;
+      const withState = (state: TimesheetState) => ({ ...c, timesheet: { ...base, state } });
+      if (!result.ok) return withState(result.reason);
+      if (base.services.length === 0) {
+        return withState(base.shared.length > 0 ? "shared" : base.automatic ? "no_services" : "off");
+      }
+      if (!link.client || !feed) return withState("not_linked");
+      const ts = timesheetTotals(feed.rows, feed.invoices, {
+        timesheetClientId: link.client.id,
+        services: base.services,
+        startDate: a.startDate,
+        endDate: a.endDate,
+      });
+      const usedHours = round2(c.manual.usedHours + ts.usedHours);
+      const billedHours = round2(c.manual.billedHours + ts.invoicedHours);
+      return {
+        ...c,
+        usedHours,
+        billedHours,
+        unbilledHours: round2(usedHours - billedHours),
+        billedAmount: round2(c.manual.billedAmount + ts.invoicedAmount),
+        paidHours: ts.paidHours,
+        paidAmount: ts.paidAmount,
+        timesheet: {
+          ...base,
+          state: "ok" as const,
+          linkedName: link.client.name,
+          linkedHow: link.how === "manual" || link.how === "name" ? link.how : null,
+          totals: ts,
+        },
+      };
     });
-    const usedHours = round2(a.manual.usedHours + ts.usedHours);
-    const billedHours = round2(a.manual.billedHours + ts.invoicedHours);
-    return {
-      ...a,
-      usedHours,
-      billedHours,
-      unbilledHours: round2(usedHours - billedHours),
-      billedAmount: round2(a.manual.billedAmount + ts.invoicedAmount),
-      paidHours: ts.paidHours,
-      paidAmount: ts.paidAmount,
-      timesheet: {
-        ...base,
-        state: "ok",
-        linkedName: link.client.name,
-        linkedHow: link.how === "manual" || link.how === "name" ? link.how : null,
-        totals: ts,
-      } as AuthorizationTimesheet,
-    };
+    return { ...a, ...sumTotals(codes), codes };
   });
 }

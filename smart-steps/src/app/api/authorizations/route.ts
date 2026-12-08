@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { attachTimesheetUsage, guard, serializeAuthorization } from "@/lib/authorizationApi";
+import { attachTimesheetUsage, AUTH_INCLUDE, guard, serializeAuthorization } from "@/lib/authorizationApi";
 
 /**
  * Every child's authorizations in one list, for the clinic-wide
@@ -15,7 +15,7 @@ export async function GET(req: Request) {
 
   const rows = await prisma.clientAuthorization.findMany({
     where: includeArchived ? {} : { client: { isArchived: false } },
-    include: { usage: true, client: { select: { id: true, name: true, isArchived: true, timesheetClientId: true } } },
+    include: { ...AUTH_INCLUDE, client: { select: { id: true, name: true, isArchived: true, timesheetClientId: true } } },
     orderBy: [{ isActive: "desc" }, { endDate: "desc" }],
   });
 

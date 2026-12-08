@@ -165,3 +165,28 @@ export function suggestedBilledAmount(hours: number, minutesPerUnit: number, rat
   if (ratePerUnit === null || !(ratePerUnit > 0)) return null;
   return round2(hoursToUnits(hours, minutesPerUnit) * ratePerUnit);
 }
+
+/* ── Several codes on one authorization ── */
+
+/** Most urgent first; the authorization's own status is its most urgent code's. */
+const STATUS_RANK = ["expired_over", "over", "used_up", "low", "ending", "active", "not_started", "expired", "inactive"];
+
+export function mostUrgentStatus(statuses: AuthStatus[]): AuthStatus {
+  if (statuses.length === 0) return { key: "active", label: "Active", tone: "green" };
+  const rank = (s: AuthStatus) => {
+    const i = STATUS_RANK.indexOf(s.key);
+    return i === -1 ? STATUS_RANK.length : i;
+  };
+  return [...statuses].sort((a, b) => rank(a) - rank(b))[0];
+}
+
+/**
+ * Typing hours fills units and the other way round. Returns the other field's
+ * text, or "" while the typed value is blank or not a positive number.
+ */
+export function counterpartAmount(typed: string, typedAs: AmountUnit, minutesPerUnit: number): string {
+  const n = Number(typed);
+  if (typed.trim() === "" || !Number.isFinite(n) || n <= 0) return "";
+  const mpu = minutesPerUnit > 0 ? minutesPerUnit : DEFAULT_MINUTES_PER_UNIT;
+  return String(round2(typedAs === "HOURS" ? hoursToUnits(n, mpu) : (n * mpu) / 60));
+}

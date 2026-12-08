@@ -12,6 +12,8 @@ import {
   parseMoney,
   suggestedBilledAmount,
   formatMoney,
+  mostUrgentStatus,
+  counterpartAmount,
 } from "./authorizations";
 
 const base = { startDate: "2026-01-01", endDate: "2026-06-30", authorizedHours: 100, usedHours: 10, isActive: true };
@@ -75,4 +77,19 @@ test("money parsing and suggested billed amount", () => {
   assert.equal(suggestedBilledAmount(2, 15, 15), 120);
   assert.equal(suggestedBilledAmount(2, 15, null), null);
   assert.equal(formatMoney(1234.5), "$1,234.50");
+});
+
+test("several codes: the most urgent status wins", () => {
+  const s = (key: string) => ({ key, label: key, tone: "green" as const });
+  assert.equal(mostUrgentStatus([s("active"), s("low"), s("not_started")]).key, "low");
+  assert.equal(mostUrgentStatus([s("active"), s("over")]).key, "over");
+  assert.equal(mostUrgentStatus([s("expired"), s("inactive")]).key, "expired");
+});
+
+test("hours and units fill each other in", () => {
+  assert.equal(counterpartAmount("10", "HOURS", 15), "40");
+  assert.equal(counterpartAmount("40", "UNITS", 15), "10");
+  assert.equal(counterpartAmount("5", "UNITS", 30), "2.5");
+  assert.equal(counterpartAmount("", "HOURS", 15), "");
+  assert.equal(counterpartAmount("abc", "UNITS", 15), "");
 });
