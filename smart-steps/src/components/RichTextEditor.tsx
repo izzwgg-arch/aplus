@@ -167,7 +167,7 @@ const TABLE_BLOCKS = [
   { id: "mastered",   label: "Mastered Goals",   cols: ["Category", "Goal / Operational Definition", "Date Mastered"] },
   { id: "current",    label: "Current Goals",    cols: ["Behavior", "Objective / Operational Definition", "Start Date", "Baseline Level", "Current Level"] },
   { id: "parent",     label: "Parent Goals",     cols: ["Behavior", "Objective", "Introduction Date", "Baseline Level", "Current Level", "Carrying Over?", "Comments"] },
-  { id: "treatment",  label: "Treatment Hrs",    cols: ["Service", "# Hrs Presently Receiving", "Recommendation", "Rationale"] },
+  { id: "treatment",  label: "Treatment Hrs",    cols: ["Service", "CPT Code", "# Hrs Presently Receiving", "Recommendation", "Rationale"] },
   { id: "schedule",   label: "Schedule",         cols: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] },
 ] as const;
 

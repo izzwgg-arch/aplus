@@ -1215,6 +1215,21 @@ export function buildDischargeCriteriaHtml(clientName: string): string {
   ].join("\n");
 }
 
+/**
+ * CPT code billed for each recommended service. Standard ABA codes; a payer that
+ * bills a service differently is corrected in the report editor, per report.
+ */
+export const SERVICE_CPT_CODES: Record<string, string> = {
+  "1:1 Direct Care Home/ Office": "97153",
+  "1:1 Direct Care School":       "97153",
+  "BCBA 1:1 Direct Care":         "97155",
+  "Social Skills Group":          "97154",
+  "Supervision":                  "97155",
+  "Treatment Planning":           "97151",
+  "Parent Training":              "97156",
+  "Re-assessment":                "97151",
+};
+
 /** Service recommendations + hour-summary tables (BCBA fills values per client). */
 export function buildServiceRecommendationsHtml(): string {
   const services = [
@@ -1222,20 +1237,21 @@ export function buildServiceRecommendationsHtml(): string {
     "Social Skills Group", "Supervision", "Treatment Planning", "Parent Training",
   ];
   const recRows = services
-    .map((s) => `<tr><td>${escapeHtml(s)}</td><td></td><td></td><td></td></tr>`)
+    .map((s) => `<tr><td>${escapeHtml(s)}</td><td>${SERVICE_CPT_CODES[s]}</td><td></td><td></td><td></td></tr>`)
     .join("\n");
+  const withCode = (label: string, service = label) => `${escapeHtml(label)} (${SERVICE_CPT_CODES[service]})`;
 
   return [
     `<table>`,
-    `<thead><tr><th>Service</th><th># Hrs. Presently Receiving</th><th>Recommendation</th><th>Rationale</th></tr></thead>`,
+    `<thead><tr><th>Service</th><th>CPT Code</th><th># Hrs. Presently Receiving</th><th>Recommendation</th><th>Rationale</th></tr></thead>`,
     `<tbody>`, recRows, `</tbody></table>`,
     `<p><strong>Additional Recommendations:</strong> n/a</p>`,
     `<p><strong>Summary of ABA Treatment Hour Recommendations (Hrs. per Week):</strong></p>`,
     `<table><tbody>`,
-    `<tr><td>1:1 Direct Care Home/ Office</td><td></td><td>Treatment Planning</td><td></td></tr>`,
-    `<tr><td>1:1 Direct Care School</td><td></td><td>Parent Training</td><td></td></tr>`,
-    `<tr><td>BCBA 1:1 Direct Care</td><td></td><td>Social Skills Group</td><td></td></tr>`,
-    `<tr><td>Supervision (hours per week)</td><td></td><td>Re-assessment</td><td></td></tr>`,
+    `<tr><td>${withCode("1:1 Direct Care Home/ Office")}</td><td></td><td>${withCode("Treatment Planning")}</td><td></td></tr>`,
+    `<tr><td>${withCode("1:1 Direct Care School")}</td><td></td><td>${withCode("Parent Training")}</td><td></td></tr>`,
+    `<tr><td>${withCode("BCBA 1:1 Direct Care")}</td><td></td><td>${withCode("Social Skills Group")}</td><td></td></tr>`,
+    `<tr><td>${withCode("Supervision (hours per week)", "Supervision")}</td><td></td><td>${withCode("Re-assessment")}</td><td></td></tr>`,
     `</tbody></table>`,
   ].join("\n");
 }
