@@ -2620,6 +2620,13 @@ ssh -i "C:\Users\A Plus Server\.ssh\id_ed25519" root@91.229.245.143 "cd /var/www
 
 Expect `200` at the end.
 
+**Keep every step chained with `&&` and never restart after a failed one.**
+`npm ci` deletes `node_modules` before installing, so if it fails (it did once,
+transiently, on 2026-12-09) the RUNNING app keeps working only until the next
+restart. A deploy that ran `pm2 restart` after a failed `npm ci` took the
+Tracker down for a few minutes; re-running `npm ci`, then build + restart,
+fixed it.
+
 **If new prisma migrations were added**, run `prisma migrate deploy` BEFORE the
 build/restart. The Prisma CLI does not read `.env.local` (which is where the
 server keeps `DATABASE_URL`), so it must be injected — a bare
