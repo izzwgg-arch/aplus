@@ -5,6 +5,7 @@ import { can, requireClientAccessResponse, requirePermissionResponse } from "@/l
 import { prisma } from "@/lib/db";
 import { auditLog } from "@/lib/auditLogger";
 import { replaceClientNamePlaceholders } from "@/lib/sanitizeHtml";
+import { isTemplateId } from "@/lib/goalBank";
 
 /**
  * Imports a Goal Library / Parent Goal Library item into a client's live goal
@@ -223,7 +224,8 @@ export async function POST(
 
     // -- Library usage (mirrors POST /api/goal-library/recently-used) ---------
     const libraryItemId = (body.libraryItemId ?? "").trim();
-    if (libraryItemId && !duplicate) {
+    // A goal picked from another child's program has no template to count.
+    if (isTemplateId(libraryItemId) && !duplicate) {
       try {
         await prisma.goalLibraryUsage.create({
           data: {

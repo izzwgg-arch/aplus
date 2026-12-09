@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense, useMemo } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Target, Plus, Users, ChevronRight, Search, Layers,
@@ -21,6 +21,9 @@ import {
   CATEGORY_COLOR_PALETTE,
 } from "@/store/abaStore";
 import { saveNewOrRollback } from "@/lib/saveNewOrRollback";
+import { isTemplateId, type GoalBankEntry } from "@/lib/goalBank";
+import { GOAL_BANK_KEY, recordTemplateUse } from "@/hooks/useGoalBank";
+import GoalSuggestInput from "@/components/goals/GoalSuggestInput";
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 
@@ -61,7 +64,10 @@ function QuickCategoryModal({
   onClose: () => void;
 }) {
   const addCategory = useABAStore((s) => s.addCategory);
-  const [clientId, setClientId] = useState(clients[0]?.id ?? "");
+  // The list may still be loading when this opens; the select then shows the
+  // first child, so that is who it must mean.
+  const [chosenClientId, setClientId] = useState("");
+  const clientId = chosenClientId || (clients[0]?.id ?? "");
   const [name, setName] = useState("");
   const [color, setColor] = useState(CATEGORY_PRESETS[0].color);
   const [saving, setSaving] = useState(false);
@@ -176,11 +182,18 @@ function QuickGoalModal({
   const addTarget = useABAStore((s) => s.addTarget);
   const storeCategories = useABAStore((s) => s.categories);
 
-  const [clientId, setClientId] = useState(clients[0]?.id ?? "");
+  // The list may still be loading when this opens; the select then shows the
+  // first child, so that is who it must mean.
+  const [chosenClientId, setClientId] = useState("");
+  const clientId = chosenClientId || (clients[0]?.id ?? "");
   const [newCatName, setNewCatName] = useState("");
   const [selectedCatId, setSelectedCatId] = useState<string>("__new");
   const [programName, setProgramName] = useState("");
   const [targetTitle, setTargetTitle] = useState("");
+  // The library goal behind the title; typing over the title lets go of it.
+  const [picked, setPicked] = useState<GoalBankEntry | null>(null);
+  const queryClient = useQueryClient();
+  const clientName = clients.find((c) => c.id === clientId)?.name ?? "";
   const [saving, setSaving] = useState(false);
 
   const clientCats = useMemo(
@@ -252,18 +265,28 @@ function QuickGoalModal({
     // 3. First target.
     if (targetTitle.trim() && progServerId) {
       const targetId = localId();
+      const description = picked?.operationalDefinition ?? "";
+      const targetType = (picked?.targetType ?? "DISCRETE_TRIAL") as LocalTarget["targetType"];
+      const masteryCriteria = { ...defaultMastery(), ...((picked?.masteryRule as object | null) ?? {}) };
       addTarget({
         id: targetId, programId: progId, categoryId: catId, clientId,
-        title: targetTitle.trim(), operationalDefinition: "",
-        targetType: "DISCRETE_TRIAL", phase: "NEW",
-        masteryCriteria: defaultMastery(), promptLevels: defaultPromptLevels(),
+        title: targetTitle.trim(), operationalDefinition: description, description,
+        targetType, phase: "NEW",
+        masteryCriteria, promptLevels: defaultPromptLevels(),
         isActive: true, createdAt: now, updatedAt: now, synced: false,
       });
       const targetServerId = await saveNewOrRollback({
         url: "/smart-steps/api/targets",
-        body: { definition: targetTitle.trim(), targetType: "DISCRETE_TRIAL", phase: "NEW", parentGoalId: progServerId },
+        body: {
+          definition: targetTitle.trim(), targetType, phase: "NEW", parentGoalId: progServerId,
+          ...(picked ? { operationalDefinition: description, notes: description, masteryRule: masteryCriteria } : {}),
+        },
         noun: "target",
-        onSaved: (sid) => store().setTargetServerId(targetId, sid),
+        onSaved: (sid) => {
+          store().setTargetServerId(targetId, sid);
+          if (isTemplateId(picked?.id)) recordTemplateUse(picked!.id);
+          void queryClient.invalidateQueries({ queryKey: GOAL_BANK_KEY });
+        },
         rollback: () => store().removeTarget(targetId),
         announce: false,
       });
@@ -294,7 +317,12 @@ function QuickGoalModal({
             <label className="block text-sm text-zinc-300 mb-1.5">Client</label>
             <select
               value={clientId}
-              onChange={(e) => { setClientId(e.target.value); setSelectedCatId("__new"); }}
+              onChange={(e) => {
+                setClientId(e.target.value);
+                setSelectedCatId("__new");
+                // The picked wording carries the previous child's name.
+                if (picked) { setTargetTitle(""); setPicked(null); }
+              }}
               className="field-input w-full" required
             >
               {clients.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
@@ -333,11 +361,15 @@ function QuickGoalModal({
 
           <div>
             <label className="block text-sm text-zinc-300 mb-1.5">First target (optional)</label>
-            <input
-              type="text" value={targetTitle}
-              onChange={(e) => setTargetTitle(e.target.value)}
-              placeholder="e.g. Responds to name when called"
-              className="field-input w-full"
+            <GoalSuggestInput
+              value={targetTitle}
+              onChange={(value) => { setTargetTitle(value); setPicked(null); }}
+              onPick={(entry) => { setTargetTitle(entry.title); setPicked(entry); }}
+              clientId={clientId}
+              clientName={clientName}
+              skillArea={programName}
+              category={selectedCatId === "__new" ? newCatName : clientCats.find((c) => c.id === selectedCatId)?.name}
+              placeholder="Start typing to find a goal you already have…"
             />
             <p className="text-xs text-zinc-500 mt-1">
               You can add full mastery criteria on the client&apos;s Goals &amp; Targets page.

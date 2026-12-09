@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   BarChart2,
@@ -27,6 +27,9 @@ import { printGoals, type GoalStatusFilter, type PrintableGoal, type PrintableTa
 import { usePermissions } from "@/hooks/usePermissions";
 import { abandonedUnsavedRowIds, normalizeLabel, staleServerRowIds } from "@/lib/storeDedupe";
 import { saveNewOrRollback } from "@/lib/saveNewOrRollback";
+import { genericWording, isTemplateId, type GoalBankEntry } from "@/lib/goalBank";
+import { GOAL_BANK_KEY, recordTemplateUse } from "@/hooks/useGoalBank";
+import GoalSuggestInput from "@/components/goals/GoalSuggestInput";
 import {
   useABAStore,
   defaultMastery,
@@ -377,7 +380,7 @@ function SkillAreaModal({ clientId, category, skill, onClose }: { clientId: stri
   );
 }
 
-function GoalModal({ clientId, category, skill, goal, onClose }: { clientId: string; category: LocalCategory; skill: LocalProgram; goal: LocalTarget | null; onClose: () => void }) {
+function GoalModal({ clientId, clientName, category, skill, goal, onClose }: { clientId: string; clientName: string; category: LocalCategory; skill: LocalProgram; goal: LocalTarget | null; onClose: () => void }) {
   const addTarget = useABAStore((s) => s.addTarget);
   const updateTarget = useABAStore((s) => s.updateTarget);
   const setTargetServerId = useABAStore((s) => s.setTargetServerId);
@@ -394,6 +397,26 @@ function GoalModal({ clientId, category, skill, goal, onClose }: { clientId: str
   );
   const [targetType, setTargetType] = useState<LocalTarget["targetType"]>(goal?.targetType ?? "DISCRETE_TRIAL");
   const [saving, setSaving] = useState(false);
+  const queryClient = useQueryClient();
+  const [pickedTemplateId, setPickedTemplateId] = useState<string | null>(null);
+  // What the last pick put in Description: only that, or a blank, is overwritten.
+  const [pickedDescription, setPickedDescription] = useState("");
+
+  function applyLibraryGoal(entry: GoalBankEntry) {
+    setTitle(entry.title);
+    const text = entry.operationalDefinition ?? "";
+    if (!description.trim() || description === pickedDescription) {
+      setDescription(text);
+      setPickedDescription(text);
+    }
+    const type = TARGET_TYPE_OPTIONS.find((option) => option.value === entry.targetType);
+    if (type) setTargetType(type.value);
+    const rule = (entry.masteryRule ?? {}) as { percentage?: unknown; minTrialsPerSession?: unknown; requiredPrompts?: unknown };
+    if (typeof rule.percentage === "number") setMasteryPercentage(rule.percentage);
+    if (typeof rule.minTrialsPerSession === "number") setRequiredTrials(rule.minTrialsPerSession);
+    if (typeof rule.requiredPrompts === "string") setRequiredPrompts(rule.requiredPrompts);
+    setPickedTemplateId(isTemplateId(entry.id) ? entry.id : null);
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -494,7 +517,11 @@ function GoalModal({ clientId, category, skill, goal, onClose }: { clientId: str
           parentGoalId: skill.serverId ?? null,
         },
         noun: "goal",
-        onSaved: (serverId) => setTargetServerId(id, serverId),
+        onSaved: (serverId) => {
+          setTargetServerId(id, serverId);
+          if (pickedTemplateId) recordTemplateUse(pickedTemplateId);
+          void queryClient.invalidateQueries({ queryKey: GOAL_BANK_KEY });
+        },
         rollback: () => useABAStore.getState().removeTarget(id),
       });
     }
@@ -509,7 +536,19 @@ function GoalModal({ clientId, category, skill, goal, onClose }: { clientId: str
         <div className="grid gap-4 md:grid-cols-2">
           <div className="md:col-span-2">
             <label className="block text-sm font-medium text-zinc-300 mb-1.5">Goal Title</label>
-            <input autoFocus type="text" value={title} onChange={(e) => setTitle(e.target.value)} className="field-input w-full" required />
+            <GoalSuggestInput
+              autoFocus
+              required
+              value={title}
+              onChange={(value) => { setTitle(value); setPickedTemplateId(null); }}
+              onPick={applyLibraryGoal}
+              clientId={clientId}
+              clientName={clientName}
+              skillArea={skill.name}
+              category={category.name}
+              suggest={!goal}
+              placeholder="Start typing to find a goal you already have…"
+            />
           </div>
           <div className="md:col-span-2">
             <label className="block text-sm font-medium text-zinc-300 mb-1.5">Description</label>
@@ -815,6 +854,7 @@ export function ProgramsTab({
     () => sortByCreatedAt((rawTargets ?? []).filter(isGoal).filter((t) => t.clientId === clientId && t.isActive !== false)),
     [rawTargets, clientId],
   );
+  const queryClient = useQueryClient();
   const { data: availableClients = [] } = useQuery<Array<{ id: string; name: string }>>({
     queryKey: ["programs-tab-clients"],
     queryFn: async () => {
@@ -1253,20 +1293,27 @@ export function ProgramsTab({
   }
 
   async function addGoalToLibrary(goal: LocalTarget) {
+    // Templates are shared by every child: take this child's name out.
+    const childName = availableClients.find((c) => c.id === clientId)?.name ?? "";
+    const skill = skills.find((item) => item.id === goal.programId);
+    const category = categories.find((item) => item.id === (skill?.categoryId ?? goal.categoryId));
     const res = await fetch("/smart-steps/api/target-library", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: goal.title,
-        operationalDefinition: goal.operationalDefinition,
+        title: genericWording(goal.title, childName),
+        operationalDefinition: genericWording(goal.operationalDefinition || goal.description, childName),
         targetType: goal.targetType,
-        masteryRule: goal.masteryCriteria,
+        masteryRule: { ...goal.masteryCriteria, openedDate: null, baselineDate: null, masteredDate: null },
         promptHierarchy: goal.promptLevels.map((level) => level.name),
-        baseline: goal.baselineLevel,
-        notes: goal.description,
+        category: category?.name ?? null,
+        skillArea: skill?.name ?? null,
       }),
     }).catch(() => null);
-    if (res?.ok) toast.success("Goal saved to library.");
+    if (res?.ok) {
+      void queryClient.invalidateQueries({ queryKey: GOAL_BANK_KEY });
+      toast.success("Goal saved to library.");
+    }
     else toast.error("Unable to save goal to library.");
   }
 
@@ -1761,6 +1808,7 @@ Trial history is kept — nothing is erased.`)) return;
       {showGoalModal && selectedCategory && selectedSkill && !isUnassignedSkillId(selectedSkill.id) && (
         <GoalModal
           clientId={clientId}
+          clientName={availableClients.find((c) => c.id === clientId)?.name ?? ""}
           category={selectedCategory}
           skill={selectedSkill}
           goal={editingGoal}

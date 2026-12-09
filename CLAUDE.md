@@ -2658,6 +2658,57 @@ Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 admits users with a ClientAssignment), so that tab likely cannot load in
 production.
 
+## Tracker Goal Library = every goal, suggested while typing (2026-12-09)
+
+Asked as "I want all the goals stored, so when I start to type a goal for a
+client it comes up … and see goals that could go to a few kids and not always
+have to come up with wording". Before this the library held only templates
+somebody saved by hand, and the main Add Goal box (client -> Goals & Targets)
+had no suggestions at all.
+
+- **Nothing is copied into the library.** `GET /api/goal-library` returns the
+  goal bank, built live (`src/lib/goalBankServer.ts` -> pure
+  `src/lib/goalBank.ts`, tests in `goalBank.test.ts`): saved templates
+  (`TargetLibraryItem`) PLUS every active goal on a child's program, mastered
+  goals and archived children included, deleted goals / skill areas not. No
+  migration, no backfill; a goal written for one child is offered for the next
+  at once. Entries from children have id `goal:<targetId>` — check
+  `isTemplateId()` before using an id as a `TargetLibraryItem` id.
+- **The child's name is taken out** (`genericWording()` -> "(Client) will …"):
+  full name, first name, near misspellings before "will", and everyday names
+  learned from the goals themselves (`learnNicknames()`: a word opening 2+ of
+  ONE child's goals and nobody else's). "Save to library" does the same, and a
+  template saved earlier with a name still in it is shown without it.
+- **Same goal on several children = one entry** (`goalKey()`): only the child,
+  he/she, punctuation and spacing are ignored. Do not fold more than that —
+  "will hit" and "will not hit" must never merge.
+- **Who sees what:** children's goals come only from children the viewer may
+  open (`accessibleClientIds("smartsteps.goals.view")`), so an RBT gets
+  templates plus their own children's goals. Keep it that way: entries list
+  the children's names.
+- **Typing:** `src/components/goals/GoalSuggestInput.tsx` is the one goal box,
+  used by the client Goals & Targets tab, `/clients/[id]/goals`, the global
+  Goals & Targets pop-up and the report editor's Add goal. The bank is fetched
+  once (`useGoalBank`, key `["goal-bank"]`; invalidate it after saving a goal
+  or template) and searched in the browser: any words, any order, the child's
+  own name ignored; an empty box offers the same skill area first. Picking
+  fills title, description, tracking type and mastery criteria — never dates,
+  status or baseline level. Off when editing an existing goal.
+- **First name, and he/she, are filled in for the child.** The child has no
+  gender field, so he/she is read from their own goals (`learnPronouns`); a
+  text that uses both is left alone, and a child with no goals yet gets
+  "Check he / she" under the box.
+- **Library page:** by category, search, "Used by 2 or more children", and
+  which children have each goal. Rewording a child's goal there creates a
+  template and hides the old wording (`replacesTitle`); removing one stores an
+  INACTIVE template, which is what hides that wording. Neither touches the
+  child's goal. `DELETE` deactivates instead of deleting when a child has the
+  goal, or it would come straight back. "Show removed" brings one back.
+- Fixed along the way: the global pop-ups opened from the sidebar before the
+  client list loaded showed the first child but had NO child selected.
+- Verified on a throwaway PGlite DB with made-up children. The live goals were
+  NOT read while building this, so odd real wordings may need a tweak.
+
 ## Rule 5: Deploy (step 3 of the Rule 0 end-of-task sequence)
 
 ### Smart Steps ABA Tracker (git-based, re-wired 2026-08-13)

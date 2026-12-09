@@ -3,6 +3,7 @@ import { requireSession } from "@/lib/session";
 import { requirePermissionResponse } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@prisma/client";
+import { isGoalOnAnyClient } from "@/lib/goalBankServer";
 
 export async function GET(
   _req: Request,
@@ -85,12 +86,14 @@ export async function DELETE(
   try {
     const item = await prisma.targetLibraryItem.findUnique({
       where: { id: itemId },
-      select: { usageCount: true },
+      select: { usageCount: true, title: true },
     });
     if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-    // Templates with usage history are never hard-deleted — deactivate instead
-    if (item.usageCount > 0) {
+    // Templates with usage history are never hard-deleted — deactivate instead.
+    // Same when a child has this goal: with the row gone, the child's copy would
+    // bring it straight back into the library.
+    if (item.usageCount > 0 || (await isGoalOnAnyClient(item))) {
       const updated = await prisma.targetLibraryItem.update({
         where: { id: itemId },
         data:  { isActive: false },

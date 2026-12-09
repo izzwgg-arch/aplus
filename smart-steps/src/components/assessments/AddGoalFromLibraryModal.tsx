@@ -6,7 +6,8 @@ import { BookOpen, Search, Star, X } from "lucide-react";
 import { toast } from "sonner";
 import { REPORT_CATEGORY_OPTIONS } from "@/lib/reportGenerationUtils";
 import type { GoalRow, GoalTableKind } from "@/lib/reportGoalTables";
-import { replaceClientNamePlaceholders } from "@/lib/sanitizeHtml";
+import { childPronoun, entryForChild, isTemplateId, searchGoalBank, wordingForChild, type GoalBankEntry } from "@/lib/goalBank";
+import GoalSuggestInput from "@/components/goals/GoalSuggestInput";
 
 /**
  * Picks a goal (or a whole skill area) out of the Goal Library and drops it
@@ -22,22 +23,6 @@ import { replaceClientNamePlaceholders } from "@/lib/sanitizeHtml";
 
 const NEW_VALUE = "__new__";
 const CUSTOM_ITEM = "__custom__";
-
-type LibraryGoal = {
-  id: string;
-  title: string;
-  operationalDefinition: string | null;
-  targetType: string;
-  masteryRule: unknown;
-  promptHierarchy: string[];
-  baseline: string | null;
-  notes: string | null;
-  category: string | null;
-  skillArea: string | null;
-  domain: string | null;
-  usageCount: number;
-  isFavoriteForUser?: boolean;
-};
 
 type LibraryParentGoal = {
   id: string;
@@ -95,7 +80,7 @@ export default function AddGoalFromLibraryModal({
   const isParentTable = kind === "parent_goals";
 
   const [itemType, setItemType] = useState<"GOAL" | "PARENT_GOAL">("GOAL");
-  const [goals, setGoals] = useState<LibraryGoal[]>([]);
+  const [goals, setGoals] = useState<GoalBankEntry[]>([]);
   const [parentGoals, setParentGoals] = useState<LibraryParentGoal[]>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -191,15 +176,10 @@ export default function AddGoalFromLibraryModal({
     return out;
   }, [categories]);
 
-  const filteredGoals = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return goals;
-    return goals.filter((g) =>
-      [g.title, g.operationalDefinition, g.category, g.skillArea, g.domain, g.notes]
-        .filter(Boolean)
-        .some((v) => (v as string).toLowerCase().includes(q)),
-    );
-  }, [goals, query]);
+  const filteredGoals = useMemo(
+    () => (query.trim() ? searchGoalBank(goals, query, { clientName }) : goals),
+    [goals, query, clientName],
+  );
 
   const filteredParentGoals = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -236,7 +216,7 @@ export default function AddGoalFromLibraryModal({
   }, [itemType, filteredGoals, filteredParentGoals]);
 
   // ── Selection -> form ─────────────────────────────────────────────────────
-  function applySelection(id: string) {
+  function applySelection(id: string, picked?: GoalBankEntry) {
     setSelectedId(id);
     if (!id || id === CUSTOM_ITEM) {
       setTitle("");
@@ -244,19 +224,18 @@ export default function AddGoalFromLibraryModal({
       return;
     }
     if (itemType === "GOAL") {
-      const item = goals.find((g) => g.id === id);
+      const chosen = goals.find((g) => g.id === id);
+      const item = picked ?? (chosen && entryForChild(chosen, { name: clientName, pronoun: childPronoun(goals, clientId) }));
       if (!item) return;
-      setTitle(replaceClientNamePlaceholders(item.title, clientName));
-      setOperationalDefinition(
-        replaceClientNamePlaceholders(item.operationalDefinition ?? item.baseline ?? "", clientName),
-      );
+      setTitle(item.title);
+      setOperationalDefinition(item.operationalDefinition ?? "");
       if (item.skillArea) preselectSkillArea(item.skillArea);
       if (item.category || item.domain) preselectCategory(item.category || item.domain || "");
     } else {
       const item = parentGoals.find((g) => g.id === id);
       if (!item) return;
-      setTitle(replaceClientNamePlaceholders(item.title, clientName));
-      setOperationalDefinition(replaceClientNamePlaceholders(item.description ?? "", clientName));
+      setTitle(wordingForChild(item.title, { name: clientName, pronoun: null }));
+      setOperationalDefinition(wordingForChild(item.description, { name: clientName, pronoun: null }));
       if (item.category || item.domain) preselectCategory(item.category || item.domain || "");
     }
   }
@@ -318,7 +297,7 @@ export default function AddGoalFromLibraryModal({
     let importSummary = "";
     if (addToProgram) {
       try {
-        const libraryItemId = selectedId && selectedId !== CUSTOM_ITEM ? selectedId : null;
+        const libraryItemId = selectedId !== CUSTOM_ITEM && isTemplateId(selectedId) ? selectedId : null;
         const res = await fetch(`/smart-steps/api/clients/${clientId}/goal-library-import`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -455,7 +434,7 @@ export default function AddGoalFromLibraryModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Filter the list…"
-                className="field-input w-full pl-9"
+                className="field-input w-full !pl-9"
               />
             </div>
             <select
@@ -488,7 +467,7 @@ export default function AddGoalFromLibraryModal({
             {!loadingLibrary && !libraryError && (
               <p className="mt-1 flex items-center gap-1 text-[11px] text-zinc-500">
                 <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" /> marks your favourites.
-                Placeholders like (Client) become {clientName}.
+                (Client) becomes {clientName.split(" ")[0]}.
               </p>
             )}
           </div>
@@ -498,12 +477,21 @@ export default function AddGoalFromLibraryModal({
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
               {itemType === "GOAL" ? "Goal *" : "Skill area *"}
             </label>
-            <textarea
-              rows={2}
-              className="field-input w-full"
+            <GoalSuggestInput
+              multiline
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={itemType === "GOAL" ? "e.g. Will mand for 10 preferred items" : "e.g. Expressive Language"}
+              onChange={setTitle}
+              onPick={(entry) => {
+                setQuery("");
+                applySelection(entry.id, entry);
+              }}
+              clientId={clientId}
+              clientName={clientName}
+              skillArea={resolvedSkillArea}
+              category={resolvedCategory}
+              // A caregiver's objective is not one of the child's goals.
+              suggest={itemType === "GOAL" && !isParentTable}
+              placeholder={itemType === "GOAL" ? "Start typing to find a goal you already have…" : "e.g. Expressive Language"}
             />
           </div>
 

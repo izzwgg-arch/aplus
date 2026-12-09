@@ -1,32 +1,21 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   BookOpen, Plus, Search, Star, X, Pencil, Copy, ToggleLeft, ToggleRight,
-  Trash2, Save, ChevronDown, ChevronUp, Tag, Layers,
+  Trash2, Save, ChevronDown, ChevronUp, Tag, Layers, Users,
 } from "lucide-react";
 import { toast } from "sonner";
+import { usePermissions } from "@/hooks/usePermissions";
+import { GOAL_BANK_KEY, useGoalBank } from "@/hooks/useGoalBank";
+import { isTemplateId, searchGoalBank, type GoalBankEntry } from "@/lib/goalBank";
+import { normalizeLabel } from "@/lib/storeDedupe";
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 
-interface LibraryItem {
-  id: string;
-  title: string;
-  operationalDefinition: string | null;
-  targetType: string;
-  baseline: string | null;
-  notes: string | null;
-  category: string | null;
-  skillArea: string | null;
-  domain: string | null;
-  isActive: boolean;
-  usageCount: number;
-  createdAt: string;
-  updatedAt: string;
-  isFavoriteForUser?: boolean;
-}
+type LibraryItem = GoalBankEntry;
 
 const TARGET_TYPE_LABELS: Record<string, string> = {
   DISCRETE_TRIAL:          "DTT",
@@ -58,11 +47,13 @@ const CATEGORY_PRESETS = [
 interface ItemFormProps {
   initial?: Partial<LibraryItem>;
   onClose: () => void;
-  onSaved: (item: LibraryItem) => void;
+  onSaved: () => void;
 }
 
 function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
   const isEdit = !!initial?.id;
+  // A goal from a child's program has no template yet: saving makes one.
+  const isTemplate = isTemplateId(initial?.id);
   const [form, setForm] = useState({
     title:                 initial?.title                 ?? "",
     operationalDefinition: initial?.operationalDefinition ?? "",
@@ -82,8 +73,8 @@ function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
     setSaving(true);
 
     try {
-      const url    = isEdit ? `/smart-steps/api/goal-library/${initial!.id}` : "/smart-steps/api/goal-library";
-      const method = isEdit ? "PATCH" : "POST";
+      const url    = isTemplate ? `/smart-steps/api/goal-library/${initial!.id}` : "/smart-steps/api/goal-library";
+      const method = isTemplate ? "PATCH" : "POST";
 
       const res = await fetch(url, {
         method,
@@ -97,16 +88,18 @@ function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
           category:              form.category.trim() || null,
           skillArea:             form.skillArea.trim() || null,
           domain:                form.domain.trim() || null,
+          ...(isEdit && !isTemplate
+            ? { masteryRule: initial!.masteryRule, promptHierarchy: initial!.promptHierarchy, replacesTitle: initial!.title }
+            : {}),
         }),
       });
 
       if (!res.ok) throw new Error((await res.json()).error ?? "Save failed");
-      const saved: LibraryItem = await res.json();
-      toast.success(isEdit ? "Template updated ✓" : "Template created ✓");
-      onSaved(saved);
+      toast.success(isEdit ? "Library goal updated ✓" : "Goal added to the library ✓");
+      onSaved();
       onClose();
     } catch (err) {
-      toast.error(String(err));
+      toast.error((err as Error).message);
     } finally {
       setSaving(false);
     }
@@ -126,7 +119,7 @@ function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--glass-border)] shrink-0">
           <h2 className="font-bold text-[var(--foreground)] flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-[var(--accent-cyan)]" />
-            {isEdit ? "Edit Goal Template" : "New Goal Template"}
+            {isEdit ? "Edit Library Goal" : "New Library Goal"}
           </h2>
           <button onClick={onClose} className="rounded-xl p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-white/10">
             <X className="h-5 w-5" />
@@ -134,6 +127,11 @@ function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
         </div>
 
         <form onSubmit={handleSave} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {isEdit && initial!.clients!.length > 0 && (
+            <p className="rounded-xl border border-[var(--glass-border)] px-3 py-2 text-xs text-zinc-500">
+              This changes the wording in the library only. Goals already on a child stay as they are.
+            </p>
+          )}
           {/* Title */}
           <div>
             <label className="block text-sm font-medium text-zinc-300 mb-1.5">
@@ -142,9 +140,10 @@ function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
             <input
               autoFocus required type="text"
               value={form.title} onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
-              placeholder="e.g. Will follow one-step directions independently"
+              placeholder="e.g. (Client) will follow one-step directions"
               className="field-input w-full"
             />
+            <p className="mt-1 text-xs text-zinc-500">Write (Client) where the child&apos;s name goes. It is filled in for you.</p>
           </div>
 
           {/* Operational Definition */}
@@ -246,7 +245,7 @@ function ItemFormModal({ initial, onClose, onSaved }: ItemFormProps) {
             <button type="submit" disabled={saving}
               className="btn-primary flex-1 rounded-xl py-3 font-bold disabled:opacity-60 flex items-center justify-center gap-2">
               <Save className="h-4 w-4" />
-              {saving ? "Saving…" : isEdit ? "Update Template" : "Create Template"}
+              {saving ? "Saving…" : isEdit ? "Save" : "Add to Library"}
             </button>
             <button type="button" onClick={onClose} className="btn-secondary rounded-xl px-5 py-3">Cancel</button>
           </div>
@@ -275,17 +274,18 @@ function LibraryItemCard({
   onDelete: () => void;
   onToggleFavorite: () => void;
 }) {
+  const isTemplate = item.source === "template";
   return (
-    <motion.div layout
+    <div
       className={`glass-card rounded-2xl border p-4 transition-colors ${
         item.isActive ? "border-[var(--glass-border)]" : "border-zinc-700/40 opacity-60"
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <p className="font-semibold text-[var(--foreground)] text-sm truncate">{item.title}</p>
-            {item.isFavoriteForUser && <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400 shrink-0" />}
+          <div className="flex items-start gap-2 mb-1">
+            <p className="font-semibold text-[var(--foreground)] text-sm">{item.title}</p>
+            {item.isFavoriteForUser && <Star className="h-3.5 w-3.5 mt-0.5 text-amber-400 fill-amber-400 shrink-0" />}
           </div>
 
           {item.operationalDefinition && (
@@ -306,20 +306,24 @@ function LibraryItemCard({
             <span className="rounded-full bg-[var(--glass-border)]/60 px-2 py-0.5 text-xs text-zinc-500">
               {TARGET_TYPE_LABELS[item.targetType] ?? item.targetType}
             </span>
-            {item.usageCount > 0 && (
-              <span className="rounded-full bg-[var(--glass-border)]/60 px-2 py-0.5 text-xs text-zinc-500">
-                used {item.usageCount}×
-              </span>
-            )}
             {!item.isActive && (
               <span className="rounded-full bg-zinc-700/40 px-2 py-0.5 text-xs text-zinc-500">Inactive</span>
             )}
           </div>
+          {item.clients.length > 0 && (
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-zinc-500">
+              <Users className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {item.clients.length === 1 ? "1 child has it: " : `${item.clients.length} children have it: `}
+                {item.clients.map((c) => c.name).join(", ")}
+              </span>
+            </p>
+          )}
         </div>
 
         {/* Actions */}
         <div className="flex items-center gap-1 shrink-0">
-          <button type="button" onClick={onToggleFavorite}
+          {isTemplate && <button type="button" onClick={onToggleFavorite}
             className={`rounded-lg p-1.5 transition-colors ${
               item.isFavoriteForUser
                 ? "text-amber-400 hover:text-amber-300"
@@ -328,7 +332,7 @@ function LibraryItemCard({
             title={item.isFavoriteForUser ? "Remove favorite" : "Add to favorites"}
           >
             <Star className={`h-4 w-4 ${item.isFavoriteForUser ? "fill-amber-400" : ""}`} />
-          </button>
+          </button>}
           {canWrite && (
             <>
               <button type="button" onClick={onEdit}
@@ -336,131 +340,154 @@ function LibraryItemCard({
                 title="Edit">
                 <Pencil className="h-3.5 w-3.5" />
               </button>
-              <button type="button" onClick={onClone}
+              {isTemplate && <button type="button" onClick={onClone}
                 className="rounded-lg p-1.5 text-zinc-500 hover:text-[var(--accent-purple)] hover:bg-[var(--accent-purple)]/10 transition-colors"
                 title="Clone">
                 <Copy className="h-3.5 w-3.5" />
-              </button>
-              <button type="button" onClick={onToggleActive}
+              </button>}
+              {isTemplate && <button type="button" onClick={onToggleActive}
                 className="rounded-lg p-1.5 text-zinc-500 hover:text-amber-400 hover:bg-amber-400/10 transition-colors"
                 title={item.isActive ? "Deactivate" : "Reactivate"}>
                 {item.isActive ? <ToggleRight className="h-4 w-4" /> : <ToggleLeft className="h-4 w-4" />}
-              </button>
+              </button>}
               <button type="button" onClick={onDelete}
                 className="rounded-lg p-1.5 text-zinc-500 hover:text-[var(--accent-pink)] hover:bg-[var(--accent-pink)]/10 transition-colors"
-                title="Delete">
+                title="Remove from library">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </>
           )}
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
 /* ─── Main Page ──────────────────────────────────────────────────────────── */
 
+const PAGE_SIZE = 50;
+const NO_CATEGORY = "Other goals";
+const categoryOf = (item: LibraryItem) => item.category?.trim() || item.domain?.trim() || NO_CATEGORY;
+
 export default function GoalLibraryPage() {
-  const { data: session } = useSession();
-  const userRole = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const canWrite = userRole === "ADMIN" || userRole === "BCBA";
-  const [items,        setItems]        = useState<LibraryItem[]>([]);
-  const [loading,      setLoading]      = useState(true);
+  const { can } = usePermissions();
+  const canWrite = can("smartsteps.goal_library.manage");
+  const queryClient = useQueryClient();
   const [search,       setSearch]       = useState("");
+  const [category,     setCategory]     = useState("");
+  const [sharedOnly,   setSharedOnly]   = useState(false);
   const [showInactive, setShowInactive] = useState(false);
+  const [shown,        setShown]        = useState(PAGE_SIZE);
   const [showForm,     setShowForm]     = useState(false);
   const [editItem,     setEditItem]     = useState<LibraryItem | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (search)       params.set("q",        search);
-      if (showInactive) params.set("isActive", "false");
-      const res  = await fetch(`/smart-steps/api/goal-library?${params}`);
-      const data = await res.json();
-      setItems(Array.isArray(data) ? data : []);
-    } catch {
-      toast.error("Failed to load Goal Library");
-    } finally {
-      setLoading(false);
+  const { data: items = [], isLoading: loading, error, refetch } = useGoalBank({ includeInactive: showInactive });
+  const reload = () => queryClient.invalidateQueries({ queryKey: GOAL_BANK_KEY });
+
+  /** Categories are typed per child, so "Social skills" and "Social Skills" are one. */
+  const categories = useMemo(() => {
+    const byKey = new Map<string, { label: string; count: number }>();
+    for (const item of items) {
+      const label = categoryOf(item);
+      const key = normalizeLabel(label);
+      const seen = byKey.get(key);
+      if (seen) seen.count += 1;
+      else byKey.set(key, { label, count: 1 });
     }
-  }, [search, showInactive]);
+    return [...byKey.entries()]
+      .map(([key, value]) => ({ key, ...value }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [items]);
 
-  useEffect(() => {
-    const id = setTimeout(load, search ? 250 : 0);
-    return () => clearTimeout(id);
-  }, [load, search]);
+  const filtered = useMemo(
+    () =>
+      searchGoalBank(items, search).filter(
+        (item) =>
+          (!category || normalizeLabel(categoryOf(item)) === category) && (!sharedOnly || item.clients.length > 1),
+      ),
+    [items, search, category, sharedOnly],
+  );
 
-  async function handleClone(item: LibraryItem) {
+  /** While searching, best match first; otherwise favourites, then by category. */
+  const sections = useMemo(() => {
+    if (search.trim()) return [{ label: "", items: filtered.slice(0, shown) }];
+    const favorites = filtered.filter((item) => item.isFavoriteForUser);
+    const rest = filtered.filter((item) => !item.isFavoriteForUser);
+    const labels = new Map(categories.map((c) => [c.key, c.label]));
+    const groups = [...labels.entries()].map(([key, label]) => ({
+      label,
+      items: rest.filter((item) => normalizeLabel(categoryOf(item)) === key),
+    }));
+    let left = shown;
+    return [{ label: "Favorites", items: favorites }, ...groups].flatMap((group) => {
+      const visible = group.items.slice(0, left);
+      left -= visible.length;
+      return visible.length ? [{ label: group.label, items: visible }] : [];
+    });
+  }, [filtered, search, shown, categories]);
+
+  const sharedCount = items.filter((item) => item.clients.length > 1).length;
+
+  async function send(url: string, init: RequestInit, done: string) {
     try {
-      const res = await fetch(`/smart-steps/api/goal-library/${item.id}/clone`, { method: "POST" });
-      if (!res.ok) throw new Error();
-      const clone: LibraryItem = await res.json();
-      setItems((prev) => [clone, ...prev]);
-      toast.success(`"${clone.title}" cloned ✓`);
-    } catch {
-      toast.error("Failed to clone template");
-    }
-  }
-
-  async function handleToggleActive(item: LibraryItem) {
-    try {
-      const res = await fetch(`/smart-steps/api/goal-library/${item.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive: !item.isActive }),
-      });
-      if (!res.ok) throw new Error();
-      const updated: LibraryItem = await res.json();
-      setItems((prev) => prev.map((i) => i.id === item.id ? { ...i, ...updated } : i));
-      toast.success(updated.isActive ? "Template reactivated" : "Template deactivated");
-    } catch {
-      toast.error("Failed to update template");
-    }
-  }
-
-  async function handleDelete(item: LibraryItem) {
-    if (!confirm(`Delete "${item.title}"? This cannot be undone.`)) return;
-    try {
-      const res = await fetch(`/smart-steps/api/goal-library/${item.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error((await res.json()).error ?? "Failed");
-      setItems((prev) => prev.filter((i) => i.id !== item.id));
-      toast.success("Template deleted");
+      const res = await fetch(url, { ...init, headers: { "Content-Type": "application/json" } });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Please try again.");
+      await reload();
+      toast.success(done);
     } catch (err) {
-      toast.error(String(err));
+      toast.error(`That did not save. ${(err as Error).message}`);
     }
   }
 
-  async function handleToggleFavorite(item: LibraryItem) {
-    const wasFav = item.isFavoriteForUser;
-    setItems((prev) => prev.map((i) =>
-      i.id === item.id ? { ...i, isFavoriteForUser: !wasFav } : i
-    ));
-    try {
-      const method = wasFav ? "DELETE" : "POST";
-      await fetch(`/smart-steps/api/goal-library/${item.id}/favorite`, { method });
-    } catch {
-      // Revert on failure
-      setItems((prev) => prev.map((i) =>
-        i.id === item.id ? { ...i, isFavoriteForUser: wasFav } : i
-      ));
-      toast.error("Failed to update favorite");
+  const handleClone = (item: LibraryItem) =>
+    send(`/smart-steps/api/goal-library/${item.id}/clone`, { method: "POST" }, "Copied ✓");
+
+  const handleToggleActive = (item: LibraryItem) =>
+    send(
+      `/smart-steps/api/goal-library/${item.id}`,
+      { method: "PATCH", body: JSON.stringify({ isActive: !item.isActive }) },
+      item.isActive ? "Goal deactivated" : "Goal back in the library",
+    );
+
+  const handleToggleFavorite = (item: LibraryItem) =>
+    send(
+      `/smart-steps/api/goal-library/${item.id}/favorite`,
+      { method: item.isFavoriteForUser ? "DELETE" : "POST" },
+      item.isFavoriteForUser ? "Removed from favorites" : "Added to favorites",
+    );
+
+  function handleDelete(item: LibraryItem) {
+    const kept = item.clients.length ? "\n\nThe children who have this goal keep it." : "";
+    if (!confirm(`Remove "${item.title}" from the library?${kept}`)) return;
+    if (item.source === "template") {
+      void send(`/smart-steps/api/goal-library/${item.id}`, { method: "DELETE" }, "Removed from the library");
+      return;
     }
+    // The goal lives on a child; an inactive template keeps its wording out.
+    void send(
+      "/smart-steps/api/goal-library",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: item.title, operationalDefinition: item.operationalDefinition, targetType: item.targetType,
+          masteryRule: item.masteryRule, promptHierarchy: item.promptHierarchy,
+          category: item.category, skillArea: item.skillArea, domain: item.domain, isActive: false,
+        }),
+      },
+      "Removed from the library",
+    );
   }
 
-  const displayed = showInactive
-    ? items
-    : items.filter((i) => i.isActive);
-
-  const favorites   = displayed.filter((i) => i.isFavoriteForUser);
-  const nonFavorites = displayed.filter((i) => !i.isFavoriteForUser);
+  const pill = (on: boolean) =>
+    `rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${
+      on
+        ? "border-[var(--accent-cyan)]/50 bg-[var(--accent-cyan)]/10 text-[var(--accent-cyan)]"
+        : "border-[var(--glass-border)] text-zinc-400 hover:text-zinc-200"
+    }`;
 
   return (
     <div className="p-6 md:p-8 max-w-4xl">
-      {/* Header */}
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mb-6">
+      <div className="mb-6">
         <div className="flex items-start justify-between flex-wrap gap-4">
           <div>
             <h1 className="text-3xl font-bold text-[var(--foreground)] flex items-center gap-3">
@@ -468,133 +495,105 @@ export default function GoalLibraryPage() {
               Goal Library
             </h1>
             <p className="text-zinc-500 mt-1 text-sm">
-              {items.filter((i) => i.isActive).length} active template{items.filter((i) => i.isActive).length !== 1 ? "s" : ""}
-              {" · "}Reusable across all clients
+              {items.filter((i) => i.isActive).length} goals. Every goal you write for a child is added here, with the name taken out.
             </p>
           </div>
           {canWrite && (
-            <motion.button
-              whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+            <button
               type="button"
               onClick={() => { setEditItem(null); setShowForm(true); }}
               className="tap-target flex items-center gap-2 rounded-xl bg-[var(--accent-cyan)]/20 border border-[var(--accent-cyan)]/40 px-5 py-2.5 text-sm font-semibold text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/30 transition-colors"
             >
               <Plus className="h-4 w-4" />
-              New Template
-            </motion.button>
+              New Goal
+            </button>
           )}
         </div>
 
-        {/* Search + filter */}
         <div className="mt-5 flex gap-3 flex-wrap">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative flex-1 min-w-[220px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
             <input
-              type="search" placeholder="Search by title, category, skill area, domain…"
-              value={search} onChange={(e) => setSearch(e.target.value)}
-              className="field-input w-full pl-9"
+              type="search" placeholder="Search goals by any word…" aria-label="Search goals"
+              value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE_SIZE); }}
+              className="field-input w-full !pl-9"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setShowInactive((v) => !v)}
-            className={`rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${
-              showInactive
-                ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
-                : "border-[var(--glass-border)] text-zinc-400 hover:text-zinc-200"
-            }`}
+          <select
+            aria-label="Category" value={category}
+            onChange={(e) => { setCategory(e.target.value); setShown(PAGE_SIZE); }}
+            className="field-input max-w-[16rem]"
           >
-            {showInactive ? "Hiding active only" : "Show inactive"}
+            <option value="">All categories</option>
+            {categories.map((c) => <option key={c.key} value={c.key}>{c.label} ({c.count})</option>)}
+          </select>
+          <button type="button" aria-pressed={sharedOnly} onClick={() => { setSharedOnly((v) => !v); setShown(PAGE_SIZE); }} className={pill(sharedOnly)}>
+            Used by 2 or more children ({sharedCount})
           </button>
+          {canWrite && (
+            <button type="button" aria-pressed={showInactive} onClick={() => setShowInactive((v) => !v)} className={pill(showInactive)}>
+              Show removed
+            </button>
+          )}
         </div>
-      </motion.div>
+      </div>
 
-      {/* Items */}
       {loading ? (
         <div className="space-y-3">
           {[1, 2, 3, 4].map((i) => <div key={i} className="h-20 glass-card animate-pulse rounded-2xl" />)}
         </div>
-      ) : displayed.length === 0 ? (
+      ) : error ? (
+        <div className="rounded-2xl border border-dashed border-[var(--glass-border)] py-16 text-center">
+          <p className="text-zinc-400 font-semibold mb-4">{(error as Error).message}</p>
+          <button type="button" onClick={() => void refetch()} className="btn-secondary rounded-xl px-5 py-2.5 text-sm">Try again</button>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--glass-border)] py-20 text-center">
           <BookOpen className="h-12 w-12 text-zinc-600 mx-auto mb-4" />
           <p className="text-zinc-400 font-semibold mb-1">
-            {search ? "No templates match your search" : "No goal templates yet"}
+            {items.length ? "No goals match" : "No goals yet"}
           </p>
-          <p className="text-zinc-600 text-sm mb-5">
-            {search ? "Try a different keyword" : "Create reusable goal templates to speed up your workflow"}
+          <p className="text-zinc-600 text-sm">
+            {items.length ? "Try another word or clear the filters." : "Goals appear here as soon as you add them to a child."}
           </p>
-          {!search && canWrite && (
-            <button
-              type="button"
-              onClick={() => { setEditItem(null); setShowForm(true); }}
-              className="tap-target inline-flex items-center gap-2 rounded-xl border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan)]/10 px-5 py-2.5 text-sm font-semibold text-[var(--accent-cyan)]"
-            >
-              <Plus className="h-4 w-4" /> Create First Template
-            </button>
-          )}
         </div>
       ) : (
         <div className="space-y-6">
-          {favorites.length > 0 && (
-            <section>
-              <h2 className="text-xs font-bold uppercase tracking-widest text-amber-400 mb-3 flex items-center gap-2">
-                <Star className="h-3.5 w-3.5 fill-amber-400" /> Favorites
-              </h2>
-              <div className="space-y-3">
-                {favorites.map((item) => (
-                  <LibraryItemCard
-                    key={item.id}
-                    item={item}
-                    canWrite={canWrite}
-                    onEdit={() => { setEditItem(item); setShowForm(true); }}
-                    onClone={() => handleClone(item)}
-                    onToggleActive={() => handleToggleActive(item)}
-                    onDelete={() => handleDelete(item)}
-                    onToggleFavorite={() => handleToggleFavorite(item)}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {nonFavorites.length > 0 && (
-            <section>
-              {favorites.length > 0 && (
-                <h2 className="text-xs font-bold uppercase tracking-widest text-zinc-500 mb-3">
-                  All Templates
-                </h2>
+          {sections.map((section) => (
+            <section key={section.label || "results"}>
+              {section.label && (
+                <h2 className="text-xs font-bold uppercase tracking-widest text-zinc-500 mb-3">{section.label}</h2>
               )}
               <div className="space-y-3">
-                {nonFavorites.map((item) => (
+                {section.items.map((item) => (
                   <LibraryItemCard
                     key={item.id}
                     item={item}
                     canWrite={canWrite}
                     onEdit={() => { setEditItem(item); setShowForm(true); }}
-                    onClone={() => handleClone(item)}
-                    onToggleActive={() => handleToggleActive(item)}
+                    onClone={() => void handleClone(item)}
+                    onToggleActive={() => void handleToggleActive(item)}
                     onDelete={() => handleDelete(item)}
-                    onToggleFavorite={() => handleToggleFavorite(item)}
+                    onToggleFavorite={() => void handleToggleFavorite(item)}
                   />
                 ))}
               </div>
             </section>
+          ))}
+          {filtered.length > shown && (
+            <button type="button" onClick={() => setShown((n) => n + PAGE_SIZE)} className="btn-secondary w-full rounded-xl py-3 text-sm">
+              Show more ({filtered.length - shown} left)
+            </button>
           )}
         </div>
       )}
 
-      {/* Form modal — only accessible to ADMIN/BCBA */}
       <AnimatePresence>
         {showForm && canWrite && (
           <ItemFormModal
             initial={editItem ?? undefined}
             onClose={() => { setShowForm(false); setEditItem(null); }}
-            onSaved={(saved) => {
-              setItems((prev) => {
-                const idx = prev.findIndex((i) => i.id === saved.id);
-                return idx >= 0 ? prev.map((i) => i.id === saved.id ? saved : i) : [saved, ...prev];
-              });
-            }}
+            onSaved={() => void reload()}
           />
         )}
       </AnimatePresence>

@@ -21,26 +21,9 @@ import {
   sortByCreatedAt, CATEGORY_COLOR_PALETTE, categoryColor,
 } from "@/store/abaStore";
 import { replaceClientNamePlaceholders } from "@/lib/sanitizeHtml";
-
-/* ─── Goal Library import types ──────────────────────────────────────────── */
-
-/** A Goal Library template item as returned by /api/goals/search (goalItems). */
-type LibraryTargetItem = {
-  id: string;
-  title: string;
-  operationalDefinition?: string | null;
-  targetType?: string | null;
-  masteryRule?: unknown;
-  promptHierarchy?: string[] | null;
-  baseline?: string | null;
-  category?: string | null;
-  skillArea?: string | null;
-  usageCount?: number;
-  isFavoriteForUser?: boolean;
-  isRecentlyUsed?: boolean;
-};
-
-type TargetSuggestion = LibraryTargetItem & { source: "library" | "client" };
+import { childPronoun, entryForChild, genericWording, isTemplateId, searchGoalBank, type GoalBankEntry } from "@/lib/goalBank";
+import { GOAL_BANK_KEY, recordTemplateUse, useGoalBank } from "@/hooks/useGoalBank";
+import GoalSuggestInput from "@/components/goals/GoalSuggestInput";
 
 /* ─── Constants ─────────────────────────────────────────────────────────── */
 
@@ -398,8 +381,7 @@ function TargetModal({
   const clientName = clientInfo?.name ?? "";
 
   // Smart search state
-  const [suggestions, setSuggestions]   = useState<TargetSuggestion[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
+  const queryClient = useQueryClient();
   const [showLibraryPicker, setShowLibraryPicker] = useState(false);
   const [sourceLibraryId, setSourceLibraryId] = useState<string | null>(null);
 
@@ -422,98 +404,34 @@ function TargetModal({
       : defaultPromptLevels()
   );
 
-  // Debounced search while typing; show recently used when empty
-  useEffect(() => {
-    const q = form.title.trim();
-
-    // When field is empty: load recently used from the API
-    if (!q) {
-      const ctrl = new AbortController();
-      fetch(`/smart-steps/api/goal-library/recently-used?type=GOAL`, { signal: ctrl.signal })
-        .then((r) => r.ok ? r.json() : [])
-        .then((logs: Array<{ goalItem?: LibraryTargetItem }>) => {
-          const items: TargetSuggestion[] = logs
-            .filter((l) => l.goalItem)
-            .map((l) => ({
-              ...(l.goalItem as LibraryTargetItem),
-              source: "library" as const,
-              isRecentlyUsed: true,
-            }));
-          setSuggestions(items);
-          setShowSuggestions(items.length > 0);
-        })
-        .catch(() => {});
-      return () => ctrl.abort();
-    }
-
-    if (q.length < 2) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      return;
-    }
-
-    const id = setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({ q, clientId, type: "GOAL" });
-        const res = await fetch(`/smart-steps/api/goals/search?${params}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const libItems: TargetSuggestion[] = (data.goalItems ?? []).slice(0, 6).map((i: LibraryTargetItem) => ({
-          ...i,
-          source: "library" as const,
-        }));
-        const clientItems: TargetSuggestion[] = (data.clientGoals ?? []).slice(0, 3).map((i: { id: string; definition: string }) => ({
-          id: `client-${i.id}`, title: i.definition, source: "client" as const,
-        }));
-        const combined = [...libItems, ...clientItems];
-        setSuggestions(combined);
-        setShowSuggestions(combined.length > 0);
-      } catch { /* ignore search errors */ }
-    }, 250);
-    return () => clearTimeout(id);
-  }, [form.title, clientId]);
-
   /**
    * Copies a Goal Library template into the editable form. The copy is fully
    * editable and saving it creates a brand-new client Target (see performSave) —
    * the original library template is never modified. (Client)/[Client]/{{client}}
    * placeholders are replaced with the client's name on the copy only.
    */
-  function importLibraryTarget(item: LibraryTargetItem) {
+  function importLibraryTarget(item: GoalBankEntry) {
     const validType: TargetType = TARGET_TYPES.some((t) => t.value === item.targetType)
       ? (item.targetType as TargetType)
       : form.targetType;
-    const opDef = item.operationalDefinition ?? item.baseline ?? "";
 
     setForm((p) => ({
       ...p,
-      title:                 replaceClientNamePlaceholders(item.title, clientName),
-      operationalDefinition: replaceClientNamePlaceholders(opDef, clientName),
+      title:                 item.title,
+      operationalDefinition: item.operationalDefinition || p.operationalDefinition,
       targetType:            validType,
     }));
 
-    if (Array.isArray(item.promptHierarchy) && item.promptHierarchy.length > 0) {
+    if (item.promptHierarchy.length > 0) {
       setPromptLevels(item.promptHierarchy.map((name, i) => ({ level: i, name })));
     }
     if (item.masteryRule && typeof item.masteryRule === "object") {
       setMastery(safeMastery(item.masteryRule as MasteryCriteria));
     }
 
-    // Track which library item was selected — usage count incremented only after save
-    setSourceLibraryId(item.id);
-    setShowSuggestions(false);
+    // Usage is counted only after the goal is saved, and only for a template
+    setSourceLibraryId(isTemplateId(item.id) ? item.id : null);
     setShowLibraryPicker(false);
-  }
-
-  function applysuggestion(sugg: TargetSuggestion) {
-    if (sugg.source === "library") {
-      importLibraryTarget(sugg);
-      return;
-    }
-    // Existing client goal — copy the wording only, as a fresh independent goal.
-    setForm((p) => ({ ...p, title: sugg.title }));
-    setSourceLibraryId(null);
-    setShowSuggestions(false);
   }
 
   // Duplicate detection — normalize and compare word tokens
@@ -582,13 +500,8 @@ function TargetModal({
         updateTarget(id, { synced: true });
 
         // Record library usage ONLY after confirmed successful save
-        if (sourceLibraryId) {
-          fetch("/smart-steps/api/goal-library/recently-used", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ itemId: sourceLibraryId, itemType: "GOAL" }),
-          }).catch(() => {});
-        }
+        if (sourceLibraryId) recordTemplateUse(sourceLibraryId);
+        void queryClient.invalidateQueries({ queryKey: GOAL_BANK_KEY });
       } else if (!editTarget) {
         // Nothing ever re-sends an unsaved target, so a refused create must not
         // stay on screen looking saved (it was only ever in this browser).
@@ -640,13 +553,16 @@ function TargetModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title:                 form.title.trim(),
-          operationalDefinition: form.operationalDefinition.trim() || null,
+          // Templates are shared by every child: take this child's name out.
+          title:                 genericWording(form.title, clientName),
+          operationalDefinition: genericWording(form.operationalDefinition, clientName) || null,
           targetType:            form.targetType,
+          skillArea:             programName,
           baseline:              null,
         }),
       });
       if (!res.ok) throw new Error();
+      void queryClient.invalidateQueries({ queryKey: GOAL_BANK_KEY });
       toast.success("Saved to Goal Library ✓");
     } catch {
       toast.error("Failed to save to library");
@@ -764,80 +680,21 @@ function TargetModal({
                     Search Goal Library
                   </button>
                 </div>
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500 pointer-events-none" />
-                  <input
-                    autoFocus
-                    type="text"
-                    value={form.title}
-                    onChange={(e) => {
-                      setForm((p) => ({ ...p, title: e.target.value }));
-                      setSourceLibraryId(null);
-                    }}
-                    onFocus={() => setShowSuggestions(true)}
-                    onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-                    placeholder="e.g. Responds to name when called (3/3 trials)"
-                    className="field-input w-full pl-9"
-                    required
-                  />
-                </div>
-
-                {/* Search suggestions dropdown */}
-                <AnimatePresence>
-                  {showSuggestions && suggestions.length > 0 && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }}
-                      className="absolute top-full left-0 right-0 z-50 mt-1 glass-card rounded-xl border border-[var(--glass-border)] shadow-xl overflow-hidden max-h-72 overflow-y-auto"
-                    >
-                      {suggestions[0]?.isRecentlyUsed && !form.title.trim() && (
-                        <div className="px-3 py-1.5 border-b border-[var(--glass-border)]">
-                          <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">Recently Used</span>
-                        </div>
-                      )}
-                      {suggestions.map((sugg) => (
-                        <button
-                          key={sugg.id}
-                          type="button"
-                          onMouseDown={() => applysuggestion(sugg)}
-                          className="w-full flex flex-col px-3 py-2.5 text-left hover:bg-white/10 transition-colors border-b border-[var(--glass-border)]/40 last:border-b-0"
-                        >
-                          <div className="flex items-center gap-2">
-                            {sugg.isFavoriteForUser && <Star className="h-3 w-3 text-amber-400 fill-amber-400 shrink-0" />}
-                            <span className="flex-1 text-zinc-200 text-sm font-medium truncate">{sugg.title}</span>
-                            <span className={`text-[10px] shrink-0 rounded-full px-2 py-0.5 font-medium ${
-                              sugg.source === "library"
-                                ? sugg.isRecentlyUsed
-                                  ? "bg-amber-400/10 text-amber-400"
-                                  : "bg-[var(--accent-cyan)]/10 text-[var(--accent-cyan)]"
-                                : "bg-zinc-700/60 text-zinc-400"
-                            }`}>
-                              {sugg.isRecentlyUsed ? "recently used" : sugg.source === "library" ? "library" : "client"}
-                            </span>
-                          </div>
-                          {(sugg.category || sugg.skillArea || (sugg.usageCount ?? 0) > 0) && (
-                            <div className="flex items-center gap-2 mt-0.5 ml-0.5">
-                              {sugg.category && (
-                                <span className="text-[10px] text-zinc-500">{sugg.category}</span>
-                              )}
-                              {sugg.category && sugg.skillArea && (
-                                <span className="text-[10px] text-zinc-600">·</span>
-                              )}
-                              {sugg.skillArea && (
-                                <span className="text-[10px] text-zinc-500">{sugg.skillArea}</span>
-                              )}
-                              {(sugg.usageCount ?? 0) > 0 && (
-                                <>
-                                  <span className="text-[10px] text-zinc-600">·</span>
-                                  <span className="text-[10px] text-zinc-500">Used {sugg.usageCount}×</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </button>
-                      ))}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                <GoalSuggestInput
+                  autoFocus
+                  required
+                  value={form.title}
+                  onChange={(title) => {
+                    setForm((p) => ({ ...p, title }));
+                    setSourceLibraryId(null);
+                  }}
+                  onPick={importLibraryTarget}
+                  clientId={clientId}
+                  clientName={clientName}
+                  skillArea={programName}
+                  suggest={!editTarget}
+                  placeholder="Start typing to find a goal you already have…"
+                />
               </div>
 
               <div>
@@ -946,6 +803,7 @@ function TargetModal({
           <LibraryGoalPicker
             clientId={clientId}
             clientName={clientName}
+            skillArea={programName}
             onSelect={importLibraryTarget}
             onClose={() => setShowLibraryPicker(false)}
           />
@@ -960,36 +818,22 @@ function TargetModal({
 function LibraryGoalPicker({
   clientId,
   clientName,
+  skillArea,
   onSelect,
   onClose,
 }: {
   clientId: string;
   clientName: string;
-  onSelect: (item: LibraryTargetItem) => void;
+  skillArea: string;
+  onSelect: (item: GoalBankEntry) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery]     = useState("");
-  const [items, setItems]     = useState<LibraryTargetItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    setLoading(true);
-    const id = setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({ q: query.trim(), clientId, type: "GOAL" });
-        const res = await fetch(`/smart-steps/api/goals/search?${params}`, { signal: ctrl.signal });
-        if (!res.ok) { setItems([]); return; }
-        const data = await res.json();
-        setItems((data.goalItems ?? []) as LibraryTargetItem[]);
-      } catch {
-        /* aborted or failed — keep prior list */
-      } finally {
-        setLoading(false);
-      }
-    }, 200);
-    return () => { clearTimeout(id); ctrl.abort(); };
-  }, [query, clientId]);
+  const [query, setQuery] = useState("");
+  const { data: bank = [], isLoading: loading } = useGoalBank();
+  const items = useMemo(
+    () => searchGoalBank(bank, query, { clientName, skillArea, limit: 100 }),
+    [bank, query, clientName, skillArea],
+  );
 
   return (
     <motion.div
@@ -1022,8 +866,8 @@ function LibraryGoalPicker({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search goal templates…"
-            className="field-input w-full pl-9"
+            placeholder="Search all goals…"
+            className="field-input w-full !pl-9"
           />
         </div>
 
@@ -1031,7 +875,7 @@ function LibraryGoalPicker({
           <p className="mb-3 text-[11px] text-zinc-500">
             Selected goals are copied into a new, fully-editable client goal. Placeholders like{" "}
             <span className="text-zinc-400">(Client)</span> become{" "}
-            <span className="text-zinc-300">{clientName}</span>. The library template is not changed.
+            <span className="text-zinc-300">{clientName.split(" ")[0]}</span>. The library itself is not changed.
           </p>
         )}
 
@@ -1044,21 +888,23 @@ function LibraryGoalPicker({
             </div>
           ) : items.length === 0 ? (
             <p className="py-10 text-center text-sm text-zinc-600">
-              {query.trim() ? "No matching goal templates." : "No goal templates in the library yet."}
+              {query.trim() ? "No matching goals." : "No goals in the library yet."}
             </p>
           ) : (
             items.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onSelect(item)}
+                onClick={() => onSelect(entryForChild(item, { name: clientName, pronoun: childPronoun(bank, clientId) }))}
                 className="w-full rounded-xl border border-[var(--glass-border)]/50 px-3 py-2.5 text-left hover:border-[var(--accent-cyan)]/50 hover:bg-white/5 transition-colors"
               >
                 <div className="flex items-center gap-2">
                   {item.isFavoriteForUser && <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />}
-                  <span className="flex-1 truncate text-sm font-medium text-zinc-200">{item.title}</span>
-                  {(item.usageCount ?? 0) > 0 && (
-                    <span className="shrink-0 text-[10px] text-zinc-500">Used {item.usageCount}×</span>
+                  <span className="flex-1 text-sm font-medium text-zinc-200">{item.title}</span>
+                  {item.clients.length > 0 && (
+                    <span className="shrink-0 text-[10px] text-zinc-500">
+                      {item.clients.length === 1 ? "1 child" : `${item.clients.length} children`}
+                    </span>
                   )}
                 </div>
                 {(item.operationalDefinition || item.category || item.skillArea) && (

@@ -3,7 +3,13 @@ import { requireSession } from "@/lib/session";
 import { requirePermissionResponse } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@prisma/client";
+import { goalKey, searchGoalBank } from "@/lib/goalBank";
+import { loadGoalBank } from "@/lib/goalBankServer";
 
+/**
+ * The goal bank: saved templates plus the goals on children this user may open
+ * (see lib/goalBank.ts). `isActive=false` also returns deactivated templates.
+ */
 export async function GET(req: Request) {
   const user = await requireSession();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -11,39 +17,12 @@ export async function GET(req: Request) {
   if (denied) return denied;
 
   const { searchParams } = new URL(req.url);
-  const q        = searchParams.get("q")?.trim() ?? "";
-  const activeOnly = searchParams.get("isActive") !== "false";
+  const q = searchParams.get("q")?.trim() ?? "";
+  const includeInactive = searchParams.get("isActive") === "false";
 
   try {
-    const where: Prisma.TargetLibraryItemWhereInput = {
-      ...(activeOnly ? { isActive: true } : {}),
-      ...(q ? {
-        OR: [
-          { title:                 { contains: q, mode: "insensitive" } },
-          { operationalDefinition: { contains: q, mode: "insensitive" } },
-          { category:              { contains: q, mode: "insensitive" } },
-          { skillArea:             { contains: q, mode: "insensitive" } },
-          { domain:                { contains: q, mode: "insensitive" } },
-          { notes:                 { contains: q, mode: "insensitive" } },
-        ],
-      } : {}),
-    };
-
-    const [items, favorites] = await Promise.all([
-      prisma.targetLibraryItem.findMany({
-        where,
-        orderBy: [{ usageCount: "desc" }, { updatedAt: "desc" }],
-      }),
-      prisma.userGoalFavorite.findMany({
-        where: { userId: user.id, itemType: "GOAL", goalItemId: { not: null } },
-        select: { goalItemId: true },
-      }),
-    ]);
-
-    const favSet = new Set(favorites.map((f) => f.goalItemId));
-
-    const ranked = rankResults(items, favSet, q, user.id);
-    return NextResponse.json(ranked);
+    const bank = await loadGoalBank(user.id, { includeInactive });
+    return NextResponse.json(searchGoalBank(bank, q));
   } catch (err) {
     console.error("GET /api/goal-library error:", err);
     return NextResponse.json({ error: "Failed to load library" }, { status: 500 });
@@ -68,6 +47,10 @@ export async function POST(req: Request) {
       category?: string | null;
       skillArea?: string | null;
       domain?: string | null;
+      /** false = keep this wording OUT of the library (a child still has it). */
+      isActive?: boolean;
+      /** The wording this template was edited from, hidden when it changed. */
+      replacesTitle?: string | null;
     };
 
     if (!body.title?.trim()) {
@@ -86,39 +69,23 @@ export async function POST(req: Request) {
         category:              body.category?.trim() || null,
         skillArea:             body.skillArea?.trim() || null,
         domain:                body.domain?.trim() || null,
+        isActive:              body.isActive !== false,
         createdById:           user.id,
       },
     });
+
+    // Rewording a goal that came from a child's program: without this the old
+    // wording would stay in the library beside the new one.
+    const replaced = body.replacesTitle?.trim();
+    if (replaced && goalKey(replaced) !== goalKey(item.title)) {
+      await prisma.targetLibraryItem.create({
+        data: { title: replaced, targetType: item.targetType, category: item.category, skillArea: item.skillArea, isActive: false, createdById: user.id },
+      });
+    }
 
     return NextResponse.json(item, { status: 201 });
   } catch (err) {
     console.error("POST /api/goal-library error:", err);
     return NextResponse.json({ error: "Failed to create library item" }, { status: 500 });
   }
-}
-
-// ── Ranking helper ────────────────────────────────────────────────────────────
-
-function rankResults(
-  items: Array<{
-    id: string; title: string; operationalDefinition: string | null;
-    category: string | null; skillArea: string | null; domain: string | null;
-    notes: string | null; usageCount: number;
-  }>,
-  favSet: Set<string | null>,
-  q: string,
-  _userId: string,
-): Array<typeof items[number] & { isFavoriteForUser: boolean }> {
-  const qLow = q.toLowerCase();
-
-  function score(item: typeof items[number]): number {
-    const fav   = favSet.has(item.id) ? 1000 : 0;
-    const exact = item.title.toLowerCase() === qLow ? 100 : 0;
-    const startsWith = item.title.toLowerCase().startsWith(qLow) ? 50 : 0;
-    return fav + exact + startsWith + item.usageCount;
-  }
-
-  return [...items]
-    .sort((a, b) => score(b) - score(a))
-    .map((item) => ({ ...item, isFavoriteForUser: favSet.has(item.id) }));
 }
