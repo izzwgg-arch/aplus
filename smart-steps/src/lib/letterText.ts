@@ -11,13 +11,18 @@
  *   this server. Nothing is written to disk either.
  *
  * Plain npm packages on purpose: no system tools (poppler, tesseract) are
- * needed on the server. All four are in next.config's serverExternalPackages
+ * needed on the server. They are in next.config's serverExternalPackages
  * (native module / worker threads must not be bundled).
  */
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { extractText, getDocumentProxy, renderPageAsImage } from "unpdf";
+import { definePDFJSModule, extractText, getDocumentProxy, renderPageAsImage } from "unpdf";
 import { createWorker } from "tesseract.js";
+
+// unpdf's own bundled PDF.js uses the global `Iterator` (Node 22+); the
+// server runs Node 20. The official legacy build of pdfjs-dist supports it.
+// pdfjs-dist is pinned to 5.6.205: 5.7 requires Node 22.13+.
+definePDFJSModule(() => import("pdfjs-dist/legacy/build/pdf.mjs"));
 
 export const MAX_LETTER_BYTES = 15 * 1024 * 1024;
 /** A scanned letter is OCR'd up to this many pages (approval details are on the first few). */

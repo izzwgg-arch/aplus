@@ -2570,7 +2570,14 @@ cross-check on the units.
   MVP denial letter is NOT a scan — its text is drawn as shapes with no text
   layer and no page image, so `extractImages` gets nothing; rendering is
   required. OCR stops as soon as the approved list + dates are found (8.5 s,
-  2 of 16 pages). All three packages are in `serverExternalPackages`.
+  2 of 16 pages). All of them are in `serverExternalPackages`.
+  **The server runs Node 20**: unpdf's own bundled PDF.js needs the global
+  `Iterator` (Node 22+) and failed there after the first deploy, so
+  `letterText.ts` loads the official `pdfjs-dist` LEGACY build through
+  `definePDFJSModule()`. `pdfjs-dist` is pinned EXACTLY to 5.6.205 — 5.7
+  requires Node 22.13+. Do not bump it (or drop the legacy build) without
+  upgrading Node on the server. Verified with a production build run under
+  Node 20, and with the libraries run on the server itself.
 - **Parsing** (`src/lib/authorizationLetter.ts`, tests in
   `authorizationLetter.test.ts`, made-up names): lines like
   "Direct 1:1 Treatment for 32 hours per week (97153 - 3328 units)", with a
