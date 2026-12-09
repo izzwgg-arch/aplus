@@ -17,7 +17,7 @@ import { resolveLink, suggestMatch, TIMESHEET_OFF } from "@/lib/timesheetUsage";
  *         client id, "NONE" (never link), or null (back to matching by name).
  */
 export async function GET() {
-  const g = await guard("view");
+  const g = await guard("view", "clinic");
   if (g.denied) return g.denied;
 
   const today = clinicDayKey(new Date());
@@ -64,7 +64,7 @@ export async function GET() {
 }
 
 export async function PATCH(req: Request) {
-  const g = await guard("edit");
+  const g = await guard("edit", "clinic");
   if (g.denied) return g.denied;
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;

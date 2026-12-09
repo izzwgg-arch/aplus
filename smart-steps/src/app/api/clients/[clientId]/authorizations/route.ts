@@ -7,9 +7,9 @@ type Params = { params: Promise<{ clientId: string }> };
 
 /** All of a client's authorizations (active and inactive) with their codes, usage lines and timesheet hours. */
 export async function GET(_req: Request, { params }: Params) {
-  const g = await guard("view");
-  if (g.denied) return g.denied;
   const { clientId } = await params;
+  const g = await guard("view", { clientId });
+  if (g.denied) return g.denied;
 
   const [rows, client] = await Promise.all([
     prisma.clientAuthorization.findMany({
@@ -24,9 +24,9 @@ export async function GET(_req: Request, { params }: Params) {
 }
 
 export async function POST(req: Request, { params }: Params) {
-  const g = await guard("edit");
-  if (g.denied) return g.denied;
   const { clientId } = await params;
+  const g = await guard("edit", { clientId });
+  if (g.denied) return g.denied;
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return badRequest("Invalid request.");

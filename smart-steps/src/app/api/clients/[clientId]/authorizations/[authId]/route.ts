@@ -16,9 +16,9 @@ const codeName = (c: { cptCode: string | null; serviceType: string | null }) => 
  * vanish with the code.
  */
 export async function PATCH(req: Request, { params }: Params) {
-  const g = await guard("edit");
-  if (g.denied) return g.denied;
   const { clientId, authId } = await params;
+  const g = await guard("edit", { clientId });
+  if (g.denied) return g.denied;
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return badRequest("Invalid request.");

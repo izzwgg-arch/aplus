@@ -26,6 +26,7 @@ import { SessionsTab } from "./_components/SessionsTab";
 import { ParentTrainingGoalsTab } from "./_components/ParentTrainingGoalsTab";
 import { AuthorizationsTab } from "./_components/AuthorizationsTab";
 import { usePermissions } from "@/hooks/usePermissions";
+import { AUTHORIZATIONS_EDIT_KEYS, AUTHORIZATIONS_VIEW_KEYS } from "@/lib/authorizationAccess";
 import { formatMinutesAsHours } from "@/lib/formatDuration";
 
 /* ── Types ── */
@@ -269,8 +270,8 @@ function ClientHubInner() {
   const [restoring, setRestoring] = useState(false);
   const canArchiveClient = canAny(["smartsteps.clients.archive"]);
   // Same keys the authorizations API enforces (src/lib/authorizationApi.ts).
-  const canViewAuthorizations = canAny(["smartsteps.clients.view.all"]);
-  const canEditAuthorizations = canAny(["smartsteps.clients.edit.all"]);
+  const canViewAuthorizations = canAny(AUTHORIZATIONS_VIEW_KEYS);
+  const canEditAuthorizations = canAny(AUTHORIZATIONS_EDIT_KEYS);
 
   async function restoreClient() {
     if (!confirm("Restore this client? They will appear in the active client list again.")) return;

@@ -68,7 +68,9 @@ export async function GET(_req: Request, { params }: Params) {
  * PATCH /smart-steps/api/staff/[userId]
  * Updates a staff member's profile fields.
  * ADMIN only. Supports partial updates.
- * Allowed fields: name, email, role, displayRole, phone, credentials, isActive
+ * Allowed fields: name, email, role, displayRole, phone, credentials, isActive,
+ * authorizationsAccess (this person may edit authorizations of their assigned
+ * clients; needs smartsteps.staff.manage_roles like any access change)
  *
  * Sending an empty `email` turns the account into a record-only provider: the
  * address is cleared and every login is revoked with it (password + pending
@@ -92,7 +94,7 @@ export async function PATCH(req: Request, { params }: Params) {
 
   try {
     const body = await req.json();
-    const { name, email, role, displayRole, phone, credentials, isActive, appRoleId, password, removeLocalLogin, sendNotice } = body;
+    const { name, email, role, displayRole, phone, credentials, isActive, appRoleId, password, removeLocalLogin, sendNotice, authorizationsAccess } = body;
 
     const data: Record<string, unknown> = {};
 
@@ -196,6 +198,15 @@ export async function PATCH(req: Request, { params }: Params) {
       data.appRoleId = appRole.id;
     }
 
+    if (authorizationsAccess !== undefined) {
+      if (typeof authorizationsAccess !== "boolean") {
+        return NextResponse.json({ error: "Invalid authorizations access value" }, { status: 400 });
+      }
+      const accessDenied = await requirePermissionResponse(user.id, "smartsteps.staff.manage_roles");
+      if (accessDenied) return accessDenied;
+      data.authorizationsAccess = authorizationsAccess;
+    }
+
     if (Object.keys(data).length === 0) {
       return NextResponse.json({ error: "No fields to update" }, { status: 400 });
     }
@@ -207,9 +218,16 @@ export async function PATCH(req: Request, { params }: Params) {
         id: true, name: true, email: true, role: true, displayRole: true,
         phone: true, credentials: true, isActive: true, createdAt: true,
         appRoleId: true, appRole: { select: { id: true, key: true, name: true } },
-        passwordHash: true,
+        passwordHash: true, authorizationsAccess: true,
       },
     });
+
+    if (authorizationsAccess !== undefined) {
+      invalidateUserCache(userId);
+      await auditLog(user.id, "USER_AUTHORIZATIONS_ACCESS", "User", userId, {
+        authorizationsAccess: updated.authorizationsAccess,
+      });
+    }
 
     if (appRoleId !== undefined) {
       invalidateUserCache(userId);

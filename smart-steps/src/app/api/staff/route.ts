@@ -16,6 +16,7 @@ const STAFF_SELECT = {
   displayRole: true,
   phone:       true,
   credentials: true,
+  authorizationsAccess: true,
   isActive:    true,
   invitedAt:   true,
   createdAt:   true,

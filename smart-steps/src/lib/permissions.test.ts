@@ -6,6 +6,7 @@
 import { test, describe, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "@/lib/db";
+import { AUTHORIZATIONS_PERSONAL_KEY } from "@/lib/authorizationAccess";
 import {
   getUserPermissions,
   getUserRoleKey,
@@ -81,6 +82,22 @@ describe("smartsteps permissions", () => {
     findUniqueMock.mock.mockImplementation(async () => makeAppRoleUser({ roleActive: false, keys: ["smartsteps.clients.view.all"] }));
     const keys = await getUserPermissions("user-3");
     assert.equal(keys.size, 0);
+  });
+
+  test("the personal authorizations switch adds its key to that user only", async () => {
+    const rbt = makeAppRoleUser({ roleKey: "RBT", keys: ["smartsteps.clients.view.assigned"] });
+    findUniqueMock.mock.mockImplementation(async (args: { where: { id: string } }) => ({
+      ...rbt,
+      authorizationsAccess: args.where.id === "granted",
+    }));
+    assert.equal(await can("granted", AUTHORIZATIONS_PERSONAL_KEY), true);
+    assert.equal(await can("granted", "smartsteps.clients.edit.all"), false);
+    assert.equal(await can("other-rbt", AUTHORIZATIONS_PERSONAL_KEY), false);
+  });
+
+  test("the personal switch grants nothing when the role is inactive", async () => {
+    findUniqueMock.mock.mockImplementation(async () => ({ ...makeAppRoleUser({ roleActive: false }), authorizationsAccess: true }));
+    assert.equal(await can("user-inactive-role", AUTHORIZATIONS_PERSONAL_KEY), false);
   });
 
   test("caches the resolved set across repeated calls", async () => {

@@ -9,7 +9,7 @@
  * person reviews it before saving through the ordinary routes. The file is
  * held in memory only and its text is never logged (it is a medical record).
  *
- * Same access as changing an authorization (`smartsteps.clients.edit.all`).
+ * Same access as changing an authorization. It touches no client record.
  */
 import { NextResponse } from "next/server";
 import { badRequest, guard } from "@/lib/authorizationApi";
@@ -20,7 +20,7 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export async function POST(req: Request) {
-  const g = await guard("edit");
+  const g = await guard("edit", "list");
   if (g.denied) return g.denied;
 
   let form: FormData;

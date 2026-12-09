@@ -2,15 +2,16 @@
  * Server-side helpers for the client Authorizations API
  * (src/app/api/clients/[clientId]/authorizations/**).
  *
- * Access: viewing needs `smartsteps.clients.view.all`, changing anything
- * needs `smartsteps.clients.edit.all` — i.e. BCBA, Supervisor and Admin edit,
- * Read Only views, and RBTs (assigned-only) do not see authorizations at all.
- * No new permission keys, so nothing has to be seeded.
+ * Access rules are in authorizationAccess.ts: BCBA, Supervisor and Admin edit
+ * every child's, Read Only views, and other staff see none unless the
+ * "Can edit authorizations" switch is on for them, which covers the clients
+ * assigned to them.
  */
 import { NextResponse } from "next/server";
 import type { ClientAuthorization, ClientAuthorizationCode, ClientAuthorizationUsage } from "@prisma/client";
 import { requireSession, type SessionUser } from "@/lib/session";
-import { requirePermissionResponse } from "@/lib/permissions";
+import { accessibleClientIds, can, requirePermissionResponse } from "@/lib/permissions";
+import { AUTHORIZATIONS_PERSONAL_KEY, EDIT_PERMISSION, VIEW_PERMISSION } from "@/lib/authorizationAccess";
 import {
   dateOnlyToStored,
   isDateOnly,
@@ -33,17 +34,38 @@ import {
 } from "@/lib/timesheetUsage";
 import { getTimesheetFeed } from "@/lib/timesheetFeed";
 
-export const VIEW_PERMISSION = "smartsteps.clients.view.all";
-export const EDIT_PERMISSION = "smartsteps.clients.edit.all";
+type GuardResult =
+  | { user: SessionUser; denied: null; clientIds: "ALL" | string[] }
+  | { user: null; denied: NextResponse; clientIds: null };
 
-type GuardResult = { user: SessionUser; denied: null } | { user: null; denied: NextResponse };
-
-export async function guard(mode: "view" | "edit"): Promise<GuardResult> {
+/**
+ * `scope` says what the route touches, so a person-level grant can never reach
+ * past the staff member's own clients:
+ * - `{ clientId }`: one child's authorizations.
+ * - `"list"`: several children — the route MUST filter by `clientIds`.
+ * - `"clinic"`: clinic-wide setup; the role permission only.
+ */
+export async function guard(
+  mode: "view" | "edit",
+  scope: { clientId: string } | "list" | "clinic",
+): Promise<GuardResult> {
   const user = await requireSession();
-  if (!user) return { user: null, denied: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  const denied = await requirePermissionResponse(user.id, mode === "edit" ? EDIT_PERMISSION : VIEW_PERMISSION);
-  if (denied) return { user: null, denied };
-  return { user, denied: null };
+  if (!user) return { user: null, denied: NextResponse.json({ error: "Unauthorized" }, { status: 401 }), clientIds: null };
+
+  const rolePermission = mode === "edit" ? EDIT_PERMISSION : VIEW_PERMISSION;
+  if (await can(user.id, rolePermission)) return { user, denied: null, clientIds: "ALL" };
+
+  if (scope !== "clinic" && (await can(user.id, AUTHORIZATIONS_PERSONAL_KEY))) {
+    const clientIds = await accessibleClientIds(user.id, "smartsteps.clients.view");
+    if (scope === "list" || clientIds === "ALL" || clientIds.includes(scope.clientId)) {
+      return { user, denied: null, clientIds };
+    }
+  }
+
+  // Not allowed: the shared helper writes the audit entry and the 403.
+  const denied =
+    (await requirePermissionResponse(user.id, rolePermission)) ?? NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  return { user: null, denied, clientIds: null };
 }
 
 export function badRequest(error: string) {

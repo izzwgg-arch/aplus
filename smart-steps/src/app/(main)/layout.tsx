@@ -15,6 +15,7 @@ const APLUS_CENTER_URL = "https://app.apluscenterinc.org/aplus";
 import { getPendingCount, getStuckCount, flushSyncQueue } from "@/lib/dexie";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
+import { AUTHORIZATIONS_VIEW_KEYS } from "@/lib/authorizationAccess";
 
 /* ─── Nav config ─────────────────────────────────────────────────────────── */
 // `anyOf` — nav item is visible if the user holds at least one of these keys.
@@ -35,7 +36,7 @@ const NAV = [
   // assigned clients' assessment data elsewhere and would incorrectly show
   // this admin/BCBA-facing page to them).
   { href: "/assessments",          label: "Assessments",         icon: ClipboardList, anyOf: ["smartsteps.assessment_templates.view", "smartsteps.assessment_templates.manage", "smartsteps.report_templates.view", "smartsteps.report_templates.manage"] },
-  { href: "/authorizations",       label: "Authorizations",      icon: ShieldCheck, anyOf: ["smartsteps.clients.view.all"] },
+  { href: "/authorizations",       label: "Authorizations",      icon: ShieldCheck, anyOf: AUTHORIZATIONS_VIEW_KEYS },
   { href: "/reports",              label: "Reports",             icon: FileBarChart, anyOf: ["smartsteps.reports.view.assigned", "smartsteps.reports.view.all", "smartsteps.reports.export"] },
   { href: "/staff",                label: "Staff",               icon: UserCheck, anyOf: ["smartsteps.staff.view"] },
   { href: "/settings",             label: "Settings",            icon: Settings, anyOf: null },

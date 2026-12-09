@@ -2431,7 +2431,7 @@ notes / the Management platform's timesheets was the later step — built 2026-1
 - **Who:** view = `smartsteps.clients.view.all`, change =
   `smartsteps.clients.edit.all` (`src/lib/authorizationApi.ts`). So BCBA,
   Supervisor and Admin edit, Read Only views, **RBTs do not see the tab**
-  (403 from the API). Existing keys — nothing to seed.
+  (403 from the API) unless the per-person switch below is on.
 - Verified 2026-12-03 against a throwaway local Postgres (PGlite): migration
   run twice is a no-op the second time and leaves the DB equal to the schema
   (`prisma migrate diff` empty); add/edit/deactivate, units<->hours, Running
@@ -2635,6 +2635,23 @@ cross-check on the units.
   running total past the period's total, is red. Codes without a weekly limit
   (an 8-hour assessment) show used and used-so-far only. Used per day = the
   timesheet feed's new `daily` map (`timesheetTotals()`) + hand-entered lines.
+
+**One staff member can be allowed to edit authorizations (2026-12-09).**
+Permissions belong to ROLES, so ticking a box for RBT gives it to every RBT.
+Staff -> pencil -> **"Can edit authorizations"** is the one per-PERSON switch:
+`User.authorizationsAccess` (migration `20261209100000_staff_authorizations_access`),
+set through `PATCH /api/staff/[userId]` (needs `smartsteps.staff.manage_roles`,
+audit `USER_AUTHORIZATIONS_ACCESS`), shown as an "Edits authorizations" chip on
+the staff card and hidden for roles that already edit them.
+
+- It covers only the clients **assigned** to that person, the same rule as the
+  rest of the app; a new child appears once assigned. Nothing else opens up.
+- `loadUserPermissions()` turns it into `AUTHORIZATIONS_PERSONAL_KEY`, which is
+  deliberately NOT in the role catalog (`permissionKeys.ts`). The keys live in
+  `src/lib/authorizationAccess.ts`, shared by the API and the pages.
+- `guard(mode, scope)` in `authorizationApi.ts` requires a scope:
+  `{ clientId }`, `"list"` (the route MUST filter by the returned `clientIds`)
+  or `"clinic"` (role permission only — the timesheet link panel).
 
 Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 `/api/clients/...` without the `/smart-steps` prefix (and its route only

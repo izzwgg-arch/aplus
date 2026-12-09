@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, FileSpreadsheet, Link2, Plus, Search, ShieldCheck, X } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
+import { AUTHORIZATIONS_EDIT_KEYS, AUTHORIZATIONS_VIEW_KEYS, EDIT_PERMISSION, VIEW_PERMISSION } from "@/lib/authorizationAccess";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   dateOnlyToStored,
@@ -188,8 +189,8 @@ function TimesheetLinksPanel({ canEdit, startOpen, onChanged }: { canEdit: boole
 /**
  * Clinic-wide list of every child's insurance authorizations: which codes
  * were approved for which child, how much was used, what was billed and what
- * is left. Same data and permissions as each client's Authorizations tab
- * (view: smartsteps.clients.view.all, change: smartsteps.clients.edit.all).
+ * is left. Same data and access as each client's Authorizations tab
+ * (src/lib/authorizationAccess.ts).
  */
 
 /** The table shows one line per approved code; expanding one shows its whole authorization. */
@@ -247,8 +248,11 @@ const noopSubscribe = () => () => {};
 export default function AuthorizationsPage() {
   const qc = useQueryClient();
   const { canAny, isLoading: permsLoading } = usePermissions();
-  const canView = canAny(["smartsteps.clients.view.all"]);
-  const canEdit = canAny(["smartsteps.clients.edit.all"]);
+  const canView = canAny(AUTHORIZATIONS_VIEW_KEYS);
+  const canEdit = canAny(AUTHORIZATIONS_EDIT_KEYS);
+  // Linking children to the timesheet app is clinic-wide setup: by role only.
+  const canViewLinks = canAny([VIEW_PERMISSION]);
+  const canEditLinks = canAny([EDIT_PERMISSION]);
 
   const [search, setSearch] = useState("");
   const [code, setCode] = useState("");
@@ -432,7 +436,7 @@ export default function AuthorizationsPage() {
         </div>
       )}
 
-      {canView && <TimesheetLinksPanel canEdit={canEdit} startOpen={linksOpen} onChanged={refresh} />}
+      {canViewLinks && <TimesheetLinksPanel canEdit={canEditLinks} startOpen={linksOpen} onChanged={refresh} />}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <Tile label="Children" value={String(totals.children)} sub={`${totals.authorizations} authorization${totals.authorizations === 1 ? "" : "s"} · ${rows.length} code${rows.length === 1 ? "" : "s"}`} />

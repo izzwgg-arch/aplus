@@ -27,9 +27,9 @@ async function reload(authId: string) {
 
 /** Correct a usage line. Returns the updated authorization. */
 export async function PATCH(req: Request, { params }: Params) {
-  const g = await guard("edit");
-  if (g.denied) return g.denied;
   const { clientId, authId, usageId } = await params;
+  const g = await guard("edit", { clientId });
+  if (g.denied) return g.denied;
 
   const existing = await findUsage(clientId, authId, usageId);
   if (!existing) return NextResponse.json({ error: "Entry not found" }, { status: 404 });
@@ -53,9 +53,9 @@ export async function PATCH(req: Request, { params }: Params) {
 
 /** Remove a usage line entered by mistake. Returns the updated authorization. */
 export async function DELETE(_req: Request, { params }: Params) {
-  const g = await guard("edit");
-  if (g.denied) return g.denied;
   const { clientId, authId, usageId } = await params;
+  const g = await guard("edit", { clientId });
+  if (g.denied) return g.denied;
 
   const existing = await findUsage(clientId, authId, usageId);
   if (!existing) return NextResponse.json({ error: "Entry not found" }, { status: 404 });

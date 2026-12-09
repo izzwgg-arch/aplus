@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Link from "next/link";
 import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info, Receipt, FileSpreadsheet, AlertTriangle, FileUp, Loader2, CalendarRange } from "lucide-react";
+import { usePermissions } from "@/hooks/usePermissions";
+import { EDIT_PERMISSION } from "@/lib/authorizationAccess";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   authorizationStatus,
@@ -1127,6 +1129,7 @@ function invoiceChip(g: TimesheetGroup) {
 
 /** Where each code's timesheet hours come from, or why there are none. */
 export function TimesheetSourceNote({ auth }: { auth: Authorization }) {
+  const { can } = usePermissions();
   const states = new Set(auth.codes.map((c) => c.timesheet.state));
   const label = (c: AuthCode) => c.cptCode || c.serviceType || "Code";
   const ok = auth.codes.filter((c) => c.timesheet.state === "ok");
@@ -1137,7 +1140,11 @@ export function TimesheetSourceNote({ auth }: { auth: Authorization }) {
       <p key="nl" className="flex items-center gap-1.5 text-[11px] text-amber-500">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
         This child isn&apos;t linked to the timesheet app yet, so only hours added by hand are counted.{" "}
-        <Link href="/authorizations?links=1" className="underline">Link children</Link>
+        {can(EDIT_PERMISSION) ? (
+          <Link href="/authorizations?links=1" className="underline">Link children</Link>
+        ) : (
+          "Ask an admin to link them."
+        )}
       </p>,
     );
   }

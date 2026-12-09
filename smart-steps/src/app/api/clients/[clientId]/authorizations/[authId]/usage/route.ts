@@ -7,9 +7,9 @@ type Params = { params: Promise<{ clientId: string; authId: string }> };
 
 /** Add hours used against one code of an authorization. Returns the updated authorization. */
 export async function POST(req: Request, { params }: Params) {
-  const g = await guard("edit");
-  if (g.denied) return g.denied;
   const { clientId, authId } = await params;
+  const g = await guard("edit", { clientId });
+  if (g.denied) return g.denied;
 
   const auth = await prisma.clientAuthorization.findFirst({
     where: { id: authId, clientId },

@@ -4,17 +4,20 @@ import { attachTimesheetUsage, AUTH_INCLUDE, guard, serializeAuthorization } fro
 
 /**
  * Every child's authorizations in one list, for the clinic-wide
- * Authorizations page. Same permission as the per-client tab
- * (`smartsteps.clients.view.all`). Archived clients are left out unless
- * `?includeArchived=1`.
+ * Authorizations page. Same access as the per-client tab;
+ * someone with only the personal switch gets their assigned clients. Archived
+ * clients are left out unless `?includeArchived=1`.
  */
 export async function GET(req: Request) {
-  const g = await guard("view");
+  const g = await guard("view", "list");
   if (g.denied) return g.denied;
   const includeArchived = new URL(req.url).searchParams.get("includeArchived") === "1";
 
   const rows = await prisma.clientAuthorization.findMany({
-    where: includeArchived ? {} : { client: { isArchived: false } },
+    where: {
+      ...(g.clientIds === "ALL" ? {} : { clientId: { in: g.clientIds } }),
+      ...(includeArchived ? {} : { client: { isArchived: false } }),
+    },
     include: { ...AUTH_INCLUDE, client: { select: { id: true, name: true, isArchived: true, timesheetClientId: true } } },
     orderBy: [{ isActive: "desc" }, { endDate: "desc" }],
   });

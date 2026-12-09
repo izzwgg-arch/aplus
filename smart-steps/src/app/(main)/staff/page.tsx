@@ -31,6 +31,9 @@ type StaffMember = {
   invitedAt:     string | null;
   createdAt:     string;
   hasLocalLogin: boolean;
+  /** Personal switch: may edit authorizations of their assigned clients. */
+  authorizationsAccess: boolean;
+  appRole:       { id: string; key: string; name: string } | null;
   assignedClients: AssignedClient[];
 };
 
@@ -61,6 +64,9 @@ const DISPLAY_ROLE_OPTIONS = [
 const DB_ROLES = ["RBT", "BCBA", "ADMIN"] as const;
 type DBRole = (typeof DB_ROLES)[number];
 
+/** These roles already edit every child's authorizations; the switch adds nothing. */
+const ROLES_WITH_AUTHORIZATIONS = ["ADMIN", "BCBA", "SUPERVISOR"];
+
 // ── StaffEditorModal ───────────────────────────────────────────────────────────
 
 interface EditorProps {
@@ -81,6 +87,7 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
   const [phone,       setPhone]       = useState(member?.phone       ?? "");
   const [credentials, setCredentials] = useState(member?.credentials ?? "");
   const [isActive,    setIsActive]    = useState(member?.isActive    ?? true);
+  const [authAccess,  setAuthAccess]  = useState(member?.authorizationsAccess ?? false);
   const [saving,      setSaving]      = useState(false);
   const [error,       setError]       = useState<string | null>(null);
   const [info,        setInfo]        = useState<string | null>(null);
@@ -147,6 +154,7 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
         phone:       phone       || null,
         credentials: credentials || null,
         ...(isEdit ? { isActive } : {}),
+        ...(isEdit && authAccess !== member!.authorizationsAccess ? { authorizationsAccess: authAccess } : {}),
         ...(isInvite ? { loginMethod: "invite" } : {}),
         ...(!isEdit && isRecordOnly ? { loginMethod: "none" } : {}),
         ...(wantsNewPassword ? { password } : {}),
@@ -187,7 +195,7 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1,    y: 0 }}
         exit={{   opacity: 0, scale: 0.96,  y: 8 }}
-        className="w-full max-w-lg glass-card rounded-2xl p-6 shadow-2xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto glass-card rounded-2xl p-6 shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between mb-5">
@@ -427,6 +435,36 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
               />
             </div>
           </div>
+
+          {/* Authorizations access for this one person (edit only) */}
+          {isEdit && !ROLES_WITH_AUTHORIZATIONS.includes(member?.appRole?.key ?? "") && (
+            <div className="flex items-center gap-3 rounded-xl border border-[var(--glass-border)] px-4 py-3">
+              <div className="flex-1">
+                <p className="text-sm font-medium text-[var(--foreground)]">Can edit authorizations</p>
+                <p className="text-xs text-zinc-500">
+                  {authAccess
+                    ? "On — can see, add and edit authorizations for the clients assigned to them"
+                    : "Off — cannot see authorizations. Turning this on affects only this person"}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={authAccess}
+                onClick={() => setAuthAccess((v) => !v)}
+                className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors focus:outline-none ${
+                  authAccess ? "bg-emerald-500/70" : "bg-zinc-700"
+                }`}
+                aria-label="Can edit authorizations"
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    authAccess ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          )}
 
           {/* Active toggle (edit only) */}
           {isEdit && (
@@ -802,6 +840,16 @@ function StaffCard({
             {/* Credentials */}
             {member.credentials && (
               <span className="text-[10px] font-medium text-zinc-500">{member.credentials}</span>
+            )}
+
+            {/* Personal access to authorizations */}
+            {member.authorizationsAccess && (
+              <span
+                title="Can see, add and edit authorizations for the clients assigned to them"
+                className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-500"
+              >
+                Edits authorizations
+              </span>
             )}
 
             {/* Login method / invite badge */}
