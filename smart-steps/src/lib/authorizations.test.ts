@@ -14,6 +14,7 @@ import {
   formatMoney,
   mostUrgentStatus,
   counterpartAmount,
+  periodBreakdown,
 } from "./authorizations";
 
 const base = { startDate: "2026-01-01", endDate: "2026-06-30", authorizedHours: 100, usedHours: 10, isActive: true };
@@ -92,4 +93,43 @@ test("hours and units fill each other in", () => {
   assert.equal(counterpartAmount("5", "UNITS", 30), "2.5");
   assert.equal(counterpartAmount("", "HOURS", 15), "");
   assert.equal(counterpartAmount("abc", "UNITS", 15), "");
+});
+
+test("breakdown by week: Sunday–Saturday, ends clipped, weekly limit prorated", () => {
+  const weeks = periodBreakdown({
+    startDate: "2026-07-22", // a Wednesday
+    endDate: "2026-08-08", // a Saturday
+    authorizedHours: 80,
+    weeklyHours: 28,
+    daily: { "2026-07-22": 5, "2026-07-24": 6, "2026-07-27": 30, "2026-08-08": 2, "2026-09-01": 99 },
+    by: "week",
+  });
+  assert.deepEqual(
+    weeks.map((w) => [w.from, w.to, w.days, w.allowedHours, w.usedHours, w.over]),
+    [
+      ["2026-07-22", "2026-07-25", 4, 16, 11, false],
+      ["2026-07-26", "2026-08-01", 7, 28, 30, true],
+      ["2026-08-02", "2026-08-08", 7, 28, 2, false],
+    ],
+  );
+  assert.equal(weeks[2].cumulativeHours, 43, "a day outside the period is ignored");
+});
+
+test("breakdown by month: no weekly limit flags only when the running total passes the period's", () => {
+  const months = periodBreakdown({
+    startDate: "2026-01-19",
+    endDate: "2026-03-18",
+    authorizedHours: 8,
+    weeklyHours: null,
+    daily: { "2026-01-20": 6, "2026-02-03": 1, "2026-03-02": 2 },
+    by: "month",
+  });
+  assert.deepEqual(
+    months.map((m) => [m.key, m.from, m.to, m.allowedHours, m.usedHours, m.cumulativeHours, m.over]),
+    [
+      ["2026-01", "2026-01-19", "2026-01-31", null, 6, 6, false],
+      ["2026-02", "2026-02-01", "2026-02-28", null, 1, 7, false],
+      ["2026-03", "2026-03-01", "2026-03-18", null, 2, 9, true],
+    ],
+  );
 });

@@ -762,7 +762,7 @@ function ClientHubInner() {
           {activeTab === "authorizations" && (
             <TabErrorBoundary label="Authorizations">
               {canViewAuthorizations ? (
-                <AuthorizationsTab clientId={clientId} canEdit={canEditAuthorizations} />
+                <AuthorizationsTab clientId={clientId} canEdit={canEditAuthorizations} clientName={client.name} />
               ) : (
                 <div className="glass-card p-8 text-center text-sm text-zinc-500">
                   You don&apos;t have access to this client&apos;s authorizations.

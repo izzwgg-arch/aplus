@@ -426,6 +426,7 @@ export default function AuthorizationsPage() {
               saving={save.isPending}
               onSave={(form) => save.mutate({ clientId: newClientId, form })}
               onCancel={() => { setAdding(false); setNewClientId(""); }}
+              clientName={activeClients.find((c) => c.id === newClientId)?.name ?? null}
             />
           )}
         </div>

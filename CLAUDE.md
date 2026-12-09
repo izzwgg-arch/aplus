@@ -2545,6 +2545,56 @@ points its usage lines at it, then DROPS the per-code columns from
   400s, removing a code with hand hours refused, usage in units on a chosen
   code, and the 97151/97152 shared case.
 
+**Fill from an insurance letter + week / month breakdown (2026-12-09).**
+Asked as "upload the report I got from insurance, the info should fill out by
+itself, divided by week, month and 6-month period" — and, mid-build, "I only
+need you to read the units to see what hours were approved". So the UNITS on
+the letter are the approved amount (units x 15 min = hours); the letter's
+"N hours per week" is kept only as the weekly limit for the week view and as a
+cross-check on the units.
+
+- **Upload:** a new authorization's form has **Fill from insurance letter**
+  (PDF or PNG/JPEG photo) -> `POST /api/authorizations/read-letter`
+  (multipart `file`, edit permission, 15 MB). It SAVES NOTHING and the file is
+  held in memory only, never written or logged (it is a medical record). The
+  form is filled (period, auth/cert #, one line per approved code entered in
+  units, weekly limit, a notes line naming the file and payer) and the person
+  checks it before pressing Add. The panel shows payer / coverage, the name and
+  DOB on the letter (red when it does not match the child, via
+  `nameSimilarity`), codes requested but not approved, and any warning.
+- **Reading** (`src/lib/letterText.ts`), plain npm packages, no system tools
+  (installing poppler/tesseract on the server was refused by the safety
+  classifier): `unpdf` extracts text; a PDF with too little text is RENDERED
+  page by page with `@napi-rs/canvas` and OCR'd with `tesseract.js` using the
+  English model in `@tesseract.js-data/eng` (local, nothing downloaded). The
+  MVP denial letter is NOT a scan — its text is drawn as shapes with no text
+  layer and no page image, so `extractImages` gets nothing; rendering is
+  required. OCR stops as soon as the approved list + dates are found (8.5 s,
+  2 of 16 pages). All three packages are in `serverExternalPackages`.
+- **Parsing** (`src/lib/authorizationLetter.ts`, tests in
+  `authorizationLetter.test.ts`, made-up names): lines like
+  "Direct 1:1 Treatment for 32 hours per week (97153 - 3328 units)", with a
+  looser "97153 ... 3328 units" fallback. A denial letter lists the REQUESTED
+  services first; only lines after an approval marker ("the plan approval is
+  only for:", "has been partially approved:") count — "requested approval
+  for:" is deliberately NOT a marker. Codes requested but not approved are
+  reported (on the sample letter: 97154 group). A unit count that does not
+  match hours x weeks (>6%) or hours x 4 is flagged on its line — that is how
+  an OCR misread shows up. Verified on both real MVP letters (the e-mail
+  printed to PDF and the scanned-style denial letter) and a photo of a page:
+  every number matched.
+- **Weekly limit:** `ClientAuthorizationCode.weeklyHours` (migration
+  `20261209000000_authorization_weekly_limit`, nullable, idempotent), a
+  "Weekly limit (hrs)" box per code, shown as "32 hrs a week" in the card.
+- **By week & month** (button on every authorization card):
+  `periodBreakdown()` in `authorizations.ts` splits the period into
+  Sunday-Saturday weeks or calendar months (the first/last clipped to the
+  period, its allowance prorated by days) with allowed / used / left / used
+  so far, and the whole period at the bottom. Over the weekly limit, or the
+  running total past the period's total, is red. Codes without a weekly limit
+  (an 8-hour assessment) show used and used-so-far only. Used per day = the
+  timesheet feed's new `daily` map (`timesheetTotals()`) + hand-entered lines.
+
 Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 `/api/clients/...` without the `/smart-steps` prefix (and its route only
 admits users with a ClientAssignment), so that tab likely cannot load in

@@ -325,6 +325,7 @@ model ClientAuthorizationCode {
   minutesPerUnit    Int                        @default(15)
   ratePerUnit       Float? // dollars billed per unit; pre-fills a usage line's billed amount
   timesheetServices String? // NULL = automatic from CPT code, "NONE" = off, else comma list of timesheet services
+  weeklyHours       Float? // weekly limit from the insurer ("32 hours per week"); NULL = only a total for the period
   sortOrder         Int                        @default(0)
   createdAt         DateTime                   @default(now())
   updatedAt         DateTime                   @updatedAt

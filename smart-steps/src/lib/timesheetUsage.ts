@@ -243,6 +243,8 @@ export type TimesheetTotals = {
   paidAmount: number;
   notInvoicedHours: number;
   groups: TimesheetGroup[];
+  /** Hours per service day ("YYYY-MM-DD" → hours), for the week / month breakdown. */
+  daily: Record<string, number>;
 };
 
 export const isPaidStatus = (status: string | null | undefined) => status === "PAID";
@@ -264,12 +266,14 @@ export function timesheetTotals(
   let invoicedAmount = 0;
   let paidHours = 0;
   let paidAmount = 0;
+  const daily: Record<string, number> = {};
 
   for (const r of rows) {
     if (r.c !== opts.timesheetClientId || !wanted.has(r.s)) continue;
     if (r.d < opts.startDate || r.d > opts.endDate) continue;
     const hours = r.m / 60;
     used += hours;
+    daily[r.d] = (daily[r.d] ?? 0) + hours;
     const inv = r.i ? invoices[r.i] : undefined;
     if (r.i && inv) {
       invoicedHours += hours;
@@ -319,5 +323,6 @@ export function timesheetTotals(
         days: daySet.size,
       }))
       .sort((a, b) => b.to.localeCompare(a.to) || b.from.localeCompare(a.from)),
+    daily: Object.fromEntries(Object.entries(daily).map(([d, h]) => [d, round2(h)])),
   };
 }

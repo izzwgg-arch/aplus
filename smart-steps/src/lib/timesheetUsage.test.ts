@@ -117,6 +117,7 @@ test("totals: period, services and child filter; invoiced, paid, not invoiced", 
   );
   assert.equal(t.groups[3].invoiceNumber, "INV-1");
   assert.equal(t.groups[3].lastPaymentDate, "2026-11-20");
+  assert.deepEqual(t.daily, { "2026-11-02": 2, "2026-11-03": 1.5, "2026-11-04": 1, "2026-11-09": 1, "2026-12-01": 0.5 });
 });
 
 test("a timesheet service is counted under only one code per authorization", () => {

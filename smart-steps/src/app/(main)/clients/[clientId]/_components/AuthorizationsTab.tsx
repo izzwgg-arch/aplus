@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import Link from "next/link";
-import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info, Receipt, FileSpreadsheet, AlertTriangle } from "lucide-react";
+import { Edit2, Plus, Power, ShieldCheck, Trash2, X, Clock, ChevronDown, ChevronUp, Info, Receipt, FileSpreadsheet, AlertTriangle, FileUp, Loader2, CalendarRange } from "lucide-react";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   authorizationStatus,
@@ -16,15 +16,18 @@ import {
   formatUnits,
   hoursToUnits,
   mostUrgentStatus,
+  periodBreakdown,
   round2,
   suggestedBilledAmount,
   type AmountUnit,
   type AuthStatus,
   type AuthStatusTone,
 } from "@/lib/authorizations";
+import type { ParsedLetter } from "@/lib/authorizationLetter";
 import {
   defaultServicesFor,
   isPaidStatus,
+  nameSimilarity,
   parseServiceChoice,
   serviceLabel,
   TIMESHEET_OFF,
@@ -76,6 +79,8 @@ export type AuthCode = Numbers & {
   minutesPerUnit: number;
   ratePerUnit: number | null;
   timesheetServices: string | null;
+  /** Weekly limit in hours from the insurer; null = only a total. */
+  weeklyHours: number | null;
   /** Hand-entered lines only. */
   manual: { usedHours: number; billedHours: number; unbilledHours: number; billedAmount: number; unbilledCount: number };
   timesheet: CodeTimesheet;
@@ -110,6 +115,10 @@ export type CodeForm = {
   ratePerUnit: string;
   /** "" = automatic from the CPT code, "NONE" = off, else comma list. */
   timesheetServices: string;
+  /** Hours per week; "" = no weekly limit. */
+  weeklyHours: string;
+  /** Shown under the line when it was filled from a letter and a number does not add up. */
+  letterWarning?: string | null;
 };
 
 export type AuthForm = {
@@ -222,6 +231,7 @@ export function emptyCodeForm(cpt?: (typeof CPT_SUGGESTIONS)[number]): CodeForm 
     minutesPerUnit: String(DEFAULT_MINUTES_PER_UNIT),
     ratePerUnit: "",
     timesheetServices: "",
+    weeklyHours: "",
   };
 }
 
@@ -247,6 +257,7 @@ export function formFromAuth(a: Authorization): AuthForm {
       minutesPerUnit: String(c.minutesPerUnit),
       ratePerUnit: c.ratePerUnit != null ? String(c.ratePerUnit) : "",
       timesheetServices: c.timesheetServices ?? "",
+      weeklyHours: c.weeklyHours != null ? String(c.weeklyHours) : "",
     })),
   };
 }
@@ -268,7 +279,42 @@ export function authPayload(f: AuthForm) {
       minutesPerUnit: c.minutesPerUnit,
       ratePerUnit: c.ratePerUnit,
       timesheetServices: c.timesheetServices,
+      weeklyHours: c.weeklyHours,
     })),
+  };
+}
+
+/* ── Filling the form from an insurance letter ── */
+
+export type LetterResult = ParsedLetter & { method: "text" | "ocr"; pages: number; ocrPages: number; notes: string };
+
+/** The form with everything the letter gave; anything it did not give is kept. */
+export function formFromLetter(prev: AuthForm, p: LetterResult): AuthForm {
+  const codes: CodeForm[] = p.codes.map((c) => {
+    const mpu = c.minutesPerUnit || DEFAULT_MINUTES_PER_UNIT;
+    const known = CPT_SUGGESTIONS.find((x) => x.code === c.cptCode);
+    const byUnits = c.units !== null;
+    const amount = byUnits ? String(c.units) : c.totalHours !== null ? String(c.totalHours) : "";
+    return {
+      ...emptyCodeForm(),
+      cptCode: c.cptCode,
+      serviceType: c.serviceType || known?.service || "",
+      units: byUnits ? amount : counterpartAmount(amount, "HOURS", mpu),
+      hours: byUnits ? counterpartAmount(amount, "UNITS", mpu) : amount,
+      enteredAs: byUnits ? "UNITS" : "HOURS",
+      minutesPerUnit: String(mpu),
+      weeklyHours: c.weeklyHours !== null ? String(c.weeklyHours) : "",
+      letterWarning: c.warning,
+    };
+  });
+  return {
+    ...prev,
+    startDate: p.startDate ?? prev.startDate,
+    endDate: p.endDate ?? prev.endDate,
+    authNumber: p.authNumber ?? prev.authNumber,
+    notes: prev.notes.trim() ? `${prev.notes.trim()}
+${p.notes}` : p.notes,
+    codes: codes.length > 0 ? codes : prev.codes,
   };
 }
 
@@ -459,7 +505,7 @@ function CodeLine({
           hours={line.hours}
           units={line.units}
           minutesPerUnit={mpu}
-          onChange={(v) => onChange({ ...line, ...v })}
+          onChange={(v) => onChange({ ...line, ...v, letterWarning: null })}
         />
         <div className="flex items-end justify-end pb-1 sm:pb-1.5">
           {canRemove && (
@@ -469,7 +515,12 @@ function CodeLine({
           )}
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[7rem_8rem_minmax(0,1fr)] sm:items-start">
+      {line.letterWarning && (
+        <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {line.letterWarning}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[7rem_8rem_8rem_minmax(0,1fr)] sm:items-start">
         <Field label="Minutes per unit">
           <input
             type="number"
@@ -501,6 +552,18 @@ function CodeLine({
             onChange={(e) => set("ratePerUnit", e.target.value)}
           />
         </Field>
+        <Field label="Weekly limit (hrs)" hint={line.weeklyHours ? `${counterpartAmount(line.weeklyHours, "HOURS", mpu) || "—"} units a week` : "If the insurer gives one"}>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            className="field-input w-full text-sm"
+            placeholder="e.g. 32"
+            value={line.weeklyHours}
+            onChange={(e) => set("weeklyHours", e.target.value)}
+          />
+        </Field>
         <div className="col-span-2 sm:col-span-1">
           <TimesheetServicesField
             value={line.timesheetServices}
@@ -514,18 +577,147 @@ function CodeLine({
   );
 }
 
+const LETTER_API = "/smart-steps/api/authorizations/read-letter";
+
+function fmtDob(dateOnly: string) {
+  const [y, m, d] = dateOnly.split("-");
+  return `${m}/${d}/${y}`;
+}
+
+/**
+ * "Fill from insurance letter": uploads the letter, which the server reads
+ * (OCR for a scan) and returns as form values. Nothing is saved here — the
+ * form is filled and the person checks it before pressing Add.
+ */
+function LetterReader({ clientName, onRead }: { clientName?: string | null; onRead: (r: LetterResult) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<(LetterResult & { fileName: string }) | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  async function read(file: File) {
+    setBusy(true);
+    setError(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(LETTER_API, { method: "POST", body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data.error === "Forbidden" ? "You don't have permission to add authorizations." : data.error || "The letter could not be read.",
+        );
+      }
+      const r = data as LetterResult;
+      setResult({ ...r, fileName: file.name });
+      onRead(r);
+      if (r.codes.length > 0) toast.success(`Filled in ${r.codes.length} code${r.codes.length === 1 ? "" : "s"} from the letter. Check them before saving.`);
+      else toast.warning("The letter was read, but no codes were found in it.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The letter could not be read.");
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  const similarity = result?.memberName && clientName ? nameSimilarity(result.memberName, clientName) : null;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-[var(--accent-cyan)]/40 px-3 py-2.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => inputRef.current?.click()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-cyan)]/50 px-3 py-1.5 text-sm font-medium text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/10 disabled:opacity-60"
+        >
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+          {busy ? "Reading the letter…" : result ? "Read another letter" : "Fill from insurance letter"}
+        </button>
+        <span className="text-[11px] text-zinc-500">
+          {busy
+            ? "A scanned letter can take up to a minute."
+            : "PDF or photo of the approval. It is read on our server and not kept."}
+        </span>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="application/pdf,image/png,image/jpeg"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void read(file);
+          }}
+        />
+      </div>
+      {error && (
+        <p className="flex items-start gap-1.5 text-xs text-red-500">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
+        </p>
+      )}
+      {result && (
+        <div className="space-y-1.5 rounded-xl border border-sky-500/30 bg-sky-500/5 px-3 py-2.5 text-xs text-zinc-300">
+          <p>
+            <span className="font-medium text-zinc-100">Read from “{result.fileName}”</span>
+            {[result.payer, result.coverage].filter(Boolean).length > 0 && <> · {[result.payer, result.coverage].filter(Boolean).join(" · ")}</>}
+            <span className="text-zinc-500">
+              {" "}· {result.method === "ocr" ? `scanned, read by text recognition (${result.ocrPages} of ${result.pages} pages)` : "text letter"}
+            </span>
+          </p>
+          {result.memberName && (
+            <p
+              className={
+                similarity === null || similarity === 1
+                  ? "text-zinc-400"
+                  : similarity >= 0.75
+                    ? "text-amber-500"
+                    : "font-medium text-red-500"
+              }
+            >
+              Letter is for {result.memberName}
+              {result.memberDob && <> (DOB {fmtDob(result.memberDob)})</>}
+              {similarity !== null && similarity < 1 && clientName && (
+                <>
+                  {" "}— {similarity >= 0.75 ? "check this is" : "this is NOT"} {clientName}.
+                  {similarity < 0.75 && " Make sure you are adding it to the right child."}
+                </>
+              )}
+            </p>
+          )}
+          {result.notApproved.length > 0 && (
+            <p className="text-zinc-400">
+              Requested but not approved (left out):{" "}
+              {result.notApproved.map((n) => [n.cptCode, n.serviceType].filter(Boolean).join(" ")).join(", ")}
+            </p>
+          )}
+          {result.warnings.map((w) => (
+            <p key={w} className="flex items-start gap-1.5 text-amber-500">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {w}
+            </p>
+          ))}
+          <p className="text-zinc-500">Check every date and number against the letter. Nothing is saved until you press “Add authorization”.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AuthorizationForm({
   initial,
   isEdit,
   saving,
   onSave,
   onCancel,
+  clientName,
 }: {
   initial: AuthForm;
   isEdit: boolean;
   saving: boolean;
   onSave: (f: AuthForm) => void;
   onCancel: () => void;
+  /** The child the authorization is for — checked against the name on an uploaded letter. */
+  clientName?: string | null;
 }) {
   const [f, setF] = useState<AuthForm>(initial);
   const set = <K extends keyof AuthForm>(k: K, v: AuthForm[K]) => setF((prev) => ({ ...prev, [k]: v }));
@@ -554,6 +746,8 @@ export function AuthorizationForm({
           <X className="h-4 w-4" />
         </button>
       </div>
+
+      {!isEdit && <LetterReader clientName={clientName} onRead={(r) => setF((prev) => formFromLetter(prev, r))} />}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Field label="Start date *">
@@ -1051,7 +1245,10 @@ function CodeRow({ auth, code, today }: { auth: Authorization; code: AuthCode; t
           <div className={`h-full rounded-full ${TONE_BAR[barTone]}`} style={{ width: `${pct}%` }} />
         </div>
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200"><HoursAndUnits hours={code.authorizedHours} minutesPerUnit={mpu} /></td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200">
+        <HoursAndUnits hours={code.authorizedHours} minutesPerUnit={mpu} />
+        {code.weeklyHours != null && <span className="block text-[11px] text-zinc-500">{formatHours(code.weeklyHours)} a week</span>}
+      </td>
       <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200"><HoursAndUnits hours={code.usedHours} minutesPerUnit={mpu} /></td>
       <td className="whitespace-nowrap px-3 py-2.5 text-right text-zinc-200">
         <HoursAndUnits hours={code.billedHours} minutesPerUnit={mpu} />
@@ -1076,6 +1273,190 @@ function CodeRow({ auth, code, today }: { auth: Authorization; code: AuthCode; t
   );
 }
 
+/* ── Week / month breakdown ── */
+
+/** Hours used per day on one code: timesheet days plus hand-entered lines. */
+function dailyFor(auth: Authorization, code: AuthCode): Record<string, number> {
+  const daily: Record<string, number> = { ...(code.timesheet.state === "ok" ? code.timesheet.totals?.daily ?? {} : {}) };
+  for (const u of auth.usage) {
+    if (u.codeId === code.id) daily[u.date] = round2((daily[u.date] ?? 0) + u.hours);
+  }
+  return daily;
+}
+
+const shortDay = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const monthName = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+
+function BreakdownSection({ auth }: { auth: Authorization }) {
+  // Open on the first code with a weekly limit — that is what a week view is for.
+  const [codeId, setCodeId] = useState((auth.codes.find((c) => c.weeklyHours != null) ?? auth.codes[0])?.id ?? "");
+  const [by, setBy] = useState<"week" | "month">("week");
+  const code = auth.codes.find((c) => c.id === codeId) ?? auth.codes[0];
+  const today = clinicDayKey(new Date());
+  const slices = useMemo(
+    () =>
+      code
+        ? periodBreakdown({
+            startDate: auth.startDate,
+            endDate: auth.endDate,
+            authorizedHours: code.authorizedHours,
+            weeklyHours: code.weeklyHours,
+            daily: dailyFor(auth, code),
+            by,
+          })
+        : [],
+    [auth, code, by],
+  );
+  if (!code) return null;
+  const mpu = code.minutesPerUnit;
+  const weekly = code.weeklyHours;
+  const pastOver = slices.filter((x) => x.over && x.from <= today).length;
+  const periodUsed = slices.length ? slices[slices.length - 1].cumulativeHours : 0;
+  const unit = by === "week" ? "week" : "month";
+
+  return (
+    <div className="mt-3 space-y-3 rounded-xl border border-[var(--glass-border)] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {auth.codes.length > 1 &&
+            auth.codes.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setCodeId(c.id)}
+                className={`rounded-full border px-2.5 py-1 text-xs ${
+                  c.id === code.id
+                    ? "border-[var(--accent-cyan)]/60 bg-[var(--accent-cyan)]/10 text-[var(--accent-cyan)]"
+                    : "border-[var(--glass-border)] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {c.cptCode || c.serviceType || "Code"}
+              </button>
+            ))}
+        </div>
+        <div className="inline-flex overflow-hidden rounded-lg border border-[var(--glass-border)] text-xs">
+          {(["week", "month"] as const).map((b) => (
+            <button
+              key={b}
+              type="button"
+              onClick={() => setBy(b)}
+              className={`px-3 py-1 ${by === b ? "bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]" : "text-zinc-400 hover:text-zinc-200"}`}
+            >
+              By {b}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <p className="text-xs text-zinc-400">
+        <span className="font-medium text-zinc-200">{codeTitle(code)}</span> ·{" "}
+        {weekly != null ? (
+          <>
+            weekly limit {formatHours(weekly)} ({formatUnits(hoursToUnits(weekly, mpu))}); {formatHours(code.authorizedHours)} for the whole
+            period. A short first or last {unit} gets its share by days.
+          </>
+        ) : (
+          <>no weekly limit — {formatHours(code.authorizedHours)} ({formatUnits(hoursToUnits(code.authorizedHours, mpu))}) for the whole period.</>
+        )}
+        {pastOver > 0 && (
+          <span className="font-medium text-red-500">
+            {" "}
+            {pastOver} {unit}
+            {pastOver === 1 ? "" : "s"} over.
+          </span>
+        )}
+      </p>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[34rem] text-sm">
+          <thead>
+            <tr className="border-b border-[var(--glass-border)] text-left text-[11px] uppercase tracking-wide text-zinc-500">
+              <th className="pb-2 pr-3 font-medium">{by === "week" ? "Week (Sun–Sat)" : "Month"}</th>
+              {weekly != null && <th className="px-3 pb-2 text-right font-medium">Allowed</th>}
+              <th className="px-3 pb-2 text-right font-medium">Used</th>
+              {weekly != null && <th className="px-3 pb-2 text-right font-medium">Left / over</th>}
+              <th className="pb-2 pl-3 text-right font-medium">Used so far</th>
+            </tr>
+          </thead>
+          <tbody>
+            {slices.map((x) => {
+              const current = x.from <= today && today <= x.to;
+              const future = x.from > today;
+              const left = x.allowedHours !== null ? round2(x.allowedHours - x.usedHours) : null;
+              const full = by === "week" ? x.days === 7 : x.from.endsWith("-01") && x.to === addMonthEnd(x.from);
+              return (
+                <tr
+                  key={x.key}
+                  className={`border-b border-[var(--glass-border)] last:border-0 ${current ? "bg-[var(--accent-cyan)]/5" : ""} ${
+                    future ? "text-zinc-500" : "text-zinc-200"
+                  }`}
+                >
+                  <td className="whitespace-nowrap py-1.5 pr-3">
+                    {by === "week" ? `${shortDay(x.from)} – ${shortDay(x.to)}` : monthName(x.from)}
+                    {!full && (
+                      <span className="text-[11px] text-zinc-500">
+                        {" "}
+                        ({by === "week" ? `${x.days} day${x.days === 1 ? "" : "s"}` : `${shortDay(x.from)}–${shortDay(x.to)}`})
+                      </span>
+                    )}
+                    {current && <span className="ml-1.5 text-[11px] font-medium text-[var(--accent-cyan)]">this {unit}</span>}
+                  </td>
+                  {x.allowedHours !== null && (
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                      <HoursAndUnits hours={x.allowedHours} minutesPerUnit={mpu} />
+                    </td>
+                  )}
+                  <td className={`whitespace-nowrap px-3 py-1.5 text-right ${x.over ? "font-medium text-red-500" : ""}`}>
+                    {future && x.usedHours === 0 ? "—" : <HoursAndUnits hours={x.usedHours} minutesPerUnit={mpu} />}
+                  </td>
+                  {left !== null && (
+                    <td className={`whitespace-nowrap px-3 py-1.5 text-right ${left < 0 ? "font-medium text-red-500" : ""}`}>
+                      {future && x.usedHours === 0 ? "" : left < 0 ? `over by ${formatHours(-left)}` : `${formatHours(left)} left`}
+                    </td>
+                  )}
+                  <td
+                    className={`whitespace-nowrap py-1.5 pl-3 text-right ${
+                      x.cumulativeHours > code.authorizedHours ? "font-medium text-red-500" : "text-zinc-400"
+                    }`}
+                  >
+                    {future && x.usedHours === 0 ? "" : `${formatHours(x.cumulativeHours)} of ${formatHours(code.authorizedHours)}`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-[var(--glass-border)] text-zinc-300">
+              <td className="py-2 pr-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">Whole period</td>
+              {weekly != null && <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatHours(code.authorizedHours)}</td>}
+              <td className={`whitespace-nowrap px-3 py-2 text-right font-medium ${periodUsed > code.authorizedHours ? "text-red-500" : ""}`}>
+                {formatHours(periodUsed)}
+              </td>
+              {weekly != null && <td />}
+              <td className={`whitespace-nowrap py-2 pl-3 text-right font-medium ${periodUsed > code.authorizedHours ? "text-red-500" : ""}`}>
+                {periodUsed > code.authorizedHours
+                  ? `over by ${formatHours(round2(periodUsed - code.authorizedHours))}`
+                  : `${formatHours(round2(code.authorizedHours - periodUsed))} of ${formatHours(code.authorizedHours)} left`}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {code.timesheet.state !== "ok" && (
+        <p className="text-[11px] text-zinc-500">Only hours added by hand are counted here — this code is not getting hours from the timesheet app.</p>
+      )}
+    </div>
+  );
+}
+
+/** Last day of the month that `day` is in. */
+function addMonthEnd(day: string): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0, 12)).toISOString().slice(0, 10);
+}
+
 export function AuthorizationCard({
   clientId,
   auth,
@@ -1090,6 +1471,7 @@ export function AuthorizationCard({
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const today = clinicDayKey(new Date());
   const status = authStatus(auth, today);
   const remaining = round2(auth.authorizedHours - auth.usedHours);
@@ -1192,15 +1574,27 @@ export function AuthorizationCard({
 
       {auth.notes && <p className="mt-3 whitespace-pre-wrap text-xs text-zinc-400">{auth.notes}</p>}
 
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
-      >
-        <Clock className="h-3.5 w-3.5" />
-        {open ? "Hide hours used & billed" : "Hours used & billed"}
-        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-      </button>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+        <button
+          type="button"
+          onClick={() => setBreakdownOpen((o) => !o)}
+          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+        >
+          <CalendarRange className="h-3.5 w-3.5" />
+          {breakdownOpen ? "Hide week & month breakdown" : "By week & month"}
+          {breakdownOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+        >
+          <Clock className="h-3.5 w-3.5" />
+          {open ? "Hide hours used & billed" : "Hours used & billed"}
+          {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+      {breakdownOpen && <BreakdownSection auth={auth} />}
       {open && auth.codes.map((c) => <TimesheetSection key={c.id} code={c} />)}
       {open && <UsageSection clientId={clientId} auth={auth} canEdit={canEdit} onChanged={onChanged} />}
     </div>
@@ -1209,7 +1603,7 @@ export function AuthorizationCard({
 
 /* ── Tab ── */
 
-export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; canEdit: boolean }) {
+export function AuthorizationsTab({ clientId, canEdit, clientName }: { clientId: string; canEdit: boolean; clientName?: string | null }) {
   const qc = useQueryClient();
   const [formFor, setFormFor] = useState<"new" | Authorization | null>(null);
   const [showInactive, setShowInactive] = useState(false);
@@ -1282,6 +1676,7 @@ export function AuthorizationsTab({ clientId, canEdit }: { clientId: string; can
           saving={save.isPending}
           onSave={(f) => save.mutate(f)}
           onCancel={() => setFormFor(null)}
+          clientName={clientName}
         />
       )}
 

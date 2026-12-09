@@ -74,6 +74,8 @@ export type CodeInput = {
   minutesPerUnit: number;
   ratePerUnit: number | null;
   timesheetServices: string | null;
+  /** Weekly limit in hours; null = the insurer gave only a total. */
+  weeklyHours: number | null;
   sortOrder: number;
 };
 
@@ -97,6 +99,9 @@ function parseCode(raw: unknown, index: number): CodeInput | string {
   if (amount === null) return `${name}: enter how many hours or units were authorized.`;
   const enteredAs = normalizeUnit(c.enteredAs);
   const minutesPerUnit = normalizeMinutesPerUnit(c.minutesPerUnit);
+  const weeklyBlank = c.weeklyHours === undefined || c.weeklyHours === null || String(c.weeklyHours).trim() === "";
+  const weeklyHours = weeklyBlank ? null : positiveAmount(c.weeklyHours);
+  if (!weeklyBlank && (weeklyHours === null || weeklyHours > 168)) return `${name}: the weekly limit must be a number of hours (at most 168).`;
   return {
     id: typeof c.id === "string" && c.id ? c.id : null,
     cptCode,
@@ -106,6 +111,7 @@ function parseCode(raw: unknown, index: number): CodeInput | string {
     minutesPerUnit,
     ratePerUnit: parseMoney(c.ratePerUnit) || null,
     timesheetServices: normalizeServiceChoice(c.timesheetServices),
+    weeklyHours: weeklyHours === null ? null : round2(weeklyHours),
     sortOrder: index,
   };
 }
@@ -260,6 +266,7 @@ export function serializeAuthorization(a: AuthWithCodes) {
       minutesPerUnit: c.minutesPerUnit,
       ratePerUnit: c.ratePerUnit,
       timesheetServices: c.timesheetServices,
+      weeklyHours: c.weeklyHours,
       usedHours: manual.usedHours,
       billedHours: manual.billedHours,
       unbilledHours: manual.unbilledHours,

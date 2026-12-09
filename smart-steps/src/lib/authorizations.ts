@@ -190,3 +190,81 @@ export function counterpartAmount(typed: string, typedAs: AmountUnit, minutesPer
   const mpu = minutesPerUnit > 0 ? minutesPerUnit : DEFAULT_MINUTES_PER_UNIT;
   return String(round2(typedAs === "HOURS" ? hoursToUnits(n, mpu) : (n * mpu) / 60));
 }
+
+/* ── Week / month breakdown ── */
+
+/** "YYYY-MM-DD" shifted by n days. */
+export function addDays(day: string, n: number): string {
+  return new Date(dateOnlyToStored(day).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** 0 = Sunday … 6 = Saturday. */
+function weekday(day: string): number {
+  return dateOnlyToStored(day).getUTCDay();
+}
+
+export type BreakdownSlice = {
+  key: string;
+  /** First and last day of the slice INSIDE the period. */
+  from: string;
+  to: string;
+  /** Days of the slice inside the period (a week at either end can be short). */
+  days: number;
+  /** What the weekly limit allows in this slice (prorated by days); null without a weekly limit. */
+  allowedHours: number | null;
+  usedHours: number;
+  /** Used from the start of the period through the end of this slice. */
+  cumulativeHours: number;
+  /** Over the weekly limit in this slice, or the running total is past the period's total. */
+  over: boolean;
+};
+
+/**
+ * Splits an authorization code's period into weeks (Sunday–Saturday, the
+ * first and last clipped to the period) or calendar months, with what was
+ * allowed and what was used in each. `daily` is hours used per day
+ * ("YYYY-MM-DD" → hours); days outside the period are ignored.
+ */
+export function periodBreakdown(opts: {
+  startDate: string;
+  endDate: string;
+  authorizedHours: number;
+  weeklyHours: number | null;
+  daily: Record<string, number>;
+  by: "week" | "month";
+}): BreakdownSlice[] {
+  const { startDate, endDate, authorizedHours, by } = opts;
+  if (endDate < startDate) return [];
+  const weekly = opts.weeklyHours && opts.weeklyHours > 0 ? opts.weeklyHours : null;
+  const slices: BreakdownSlice[] = [];
+  let cumulative = 0;
+  let from = startDate;
+  while (from <= endDate) {
+    let to: string;
+    if (by === "week") to = addDays(from, 6 - weekday(from));
+    else {
+      const d = dateOnlyToStored(from);
+      to = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0, 12)).toISOString().slice(0, 10);
+    }
+    if (to > endDate) to = endDate;
+    const days = daysBetween(from, to) + 1;
+    let used = 0;
+    for (let day = from; day <= to; day = addDays(day, 1)) used += opts.daily[day] ?? 0;
+    cumulative += used;
+    const allowed = weekly === null ? null : round2((weekly * days) / 7);
+    const usedHours = round2(used);
+    const cumulativeHours = round2(cumulative);
+    slices.push({
+      key: by === "week" ? from : from.slice(0, 7),
+      from,
+      to,
+      days,
+      allowedHours: allowed,
+      usedHours,
+      cumulativeHours,
+      over: (allowed !== null && usedHours > allowed) || cumulativeHours > round2(authorizedHours),
+    });
+    from = addDays(to, 1);
+  }
+  return slices;
+}
