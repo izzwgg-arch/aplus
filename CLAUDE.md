@@ -1161,8 +1161,10 @@ from a tablet. Her accounts were fine in both apps. Three defects, all in
 Tested against a stand-in server: the old build loops with storage blocked, the
 new one gets in. **Which of these hit her tablet is NOT confirmed**: no tablet
 sign-in of hers is in the 14 days of nginx logs; her two logged sign-ins that
-day came from an office Windows PC. **Not deployed to `/opt/aba` yet** (client
-only; live files match the base, `LoginPage.jsx` differs only by dev login).
+day came from an office Windows PC. Deployed 2026-12-09 (`9c947ef`, client
+only, no restart; backups `/root/aba-dist-backup-20261209-204935.tar.gz` and
+`/root/aba-src-backup-20261209-204935.tar.gz`). `LoginPage.jsx` on the server
+now matches the repo too (the dev login is stripped from production builds).
 
 ### TWO PM2 daemons both run `aba-app` and fight over port 4000 (found 2026-11-24)
 
