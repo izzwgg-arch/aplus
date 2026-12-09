@@ -4,9 +4,15 @@
  * auth/cert number, and one line per approved CPT code with its units, total
  * hours and weekly limit. Pure — no I/O — so it is unit-tested directly.
  *
- * Written against MVP Health Care's two formats (the approval e-mail and the
- * adverse-determination letter), whose service lines read
- *   "Direct 1:1 Treatment for 32 hours per week (97153 - 3328 units)."
+ * Written against the letters this clinic actually receives:
+ *  - MVP's approval e-mail and adverse-determination letter:
+ *      "Direct 1:1 Treatment for 32 hours per week (97153 - 3328 units)."
+ *      "ABA Assessment for 8 hours (32 units 97151)"
+ *  - MVP's provider-portal printout, a table of rows
+ *      "05/29/2026 11/25/2026 97153" … "2080 0 Approved …"
+ *      (authorized units, units consumed, status);
+ *  - Fidelis letters, which give hours, not units:
+ *      "97153 treatment by a Technician (21 hours per week)";
  * with a looser fallback for other payers ("97153 ... 3328 units").
  *
  * A denial letter lists the REQUESTED services first and the APPROVED ones
@@ -52,8 +58,14 @@ export type ParsedLetter = {
 
 /* ── Text clean-up ── */
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** "February 01, 2024" / "Feb 14 2014" → "2/01/2024", so one date pattern reads every letter. */
+const MONTH_DATE =
+  /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/gi;
+
 function normalize(text: string): string[] {
   return text
+    .replace(MONTH_DATE, (_, mon: string, d: string, y: string) => `${MONTHS.indexOf(mon.slice(0, 3).toLowerCase()) + 1}/${d}/${y}`)
     .replace(/[‐-―−]/g, "-")
     .replace(/[   ]/g, " ")
     .split(/\r?\n/)
@@ -79,24 +91,52 @@ const spanDays = (from: string, to: string) =>
 
 /* ── Patterns ── */
 
-/** "Supervision of Technician for 6.4 hours per week (97155 - 665 units)" */
-const CODE_LINE =
-  /^(.*?)\bfor\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\.?\s*(per\s+week|a\s+week|\/\s*(?:wk|week)|weekly)?[^()]*?\(\s*([0-9]{5}|[0-9]{4}[A-Z]|[A-Z][0-9]{4})\s*[-:]?\s*(\d[\d,]*)\s*units?\s*\)/i;
-/** Fallback: a CPT/HCPCS code with a unit count shortly after it. */
+/**
+ * "Supervision of Technician for 6.4 hours per week (97155 - 665 units)" or,
+ * in other MVP letters, units BEFORE the code: "... for 8 hours (32 units 97151)".
+ */
+const CPT = String.raw`[0-9]{5}|[0-9]{4}[A-Z]|[A-Z][0-9]{4}`;
+const CODE_LINE = new RegExp(
+  String.raw`^(.*?)\bfor\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\.?\s*(per\s+week|a\s+week|\/\s*(?:wk|week)|weekly)?[^()]*?\(\s*` +
+    String.raw`(?:(?<code1>${CPT})\s*[-:]?\s*(?<units1>\d[\d,]*)\s*units?|(?<units2>\d[\d,]*)\s*units?\s*(?:of|for|[-:,])?\s*(?<code2>${CPT}))\s*\)`,
+  "i",
+);
+/** Fallback: a CPT/HCPCS code with a unit count shortly after it… */
 const LOOSE_CODE = /\b(97\d{3}|0\d{3}T|H\d{4})\b(\D{0,60}?)(\d[\d,]*)\s*units?\b/i;
+/** …or a unit count with the code right after it ("32 units 97151"). */
+const LOOSE_UNITS_FIRST = /(\d[\d,]*)\s*units?\s*(?:of|for|[-:,(])?\s*\b(97\d{3}|0\d{3}T|H\d{4})\b/i;
+/** Fidelis: "97153 treatment by a Technician (21 hours per week)", "97151 … (0 assessment, 2 treatment hours)". */
+const CODE_HOURS = new RegExp(
+  String.raw`^\s*(${CPT})\s+([^()]+?)\s*\(([^()]*?)\bhours?\s*(per\s+week|a\s+week|\/\s*(?:wk|week)|weekly)?\s*\)`,
+  "i",
+);
+/** Portal table: a row opens with "05/29/2026 11/25/2026 97153 [description]"… */
+const TABLE_ROW = new RegExp(String.raw`^\d{1,2}\/\d{1,2}\/\d{2,4}\s+\d{1,2}\/\d{1,2}\/\d{2,4}\s+(${CPT})\b`, "i");
+/** …and a few lines on gives "<authorized units> <consumed> <status> [reason]". */
+const TABLE_STATUS = /^(\d[\d,]*)\s+(\d[\d,]*)\s+([A-Za-z][A-Za-z -]*)/;
+
+/** The ABA codes, for catching a misprint ("91755" on a supervision line). */
+const ABA_CODES = new Set(["97151", "97152", "97153", "97154", "97155", "97156", "97157", "97158", "0362T", "0373T"]);
+const SERVICE_CODES: [RegExp, string][] = [
+  [/supervis|protocol modification/i, "97155"],
+  [/family|parent|caregiver/i, "97156"],
+  [/group/i, "97154"],
+  [/direct|1:1|one[- ]to[- ]one|by protocol|technician|rbt/i, "97153"],
+  [/assess|identification/i, "97151"],
+];
 
 /** Where the approved list starts. NOT "requested approval for:". */
 const APPROVED_MARKER =
-  /(approval is only for|(?:service|services|request)\s+(?:is|are|has been|have been|was|were)\s+(?:partially\s+)?approved|has been (?:partially\s+)?approved|have been (?:partially\s+)?approved|approved services|authorized services|(?:approved|authorized) as follows|(?:were|are|have been) (?:approved|authorized)(?: as follows)?\s*:)/i;
+  /(approval is only for|approved as requested|will however authorize|approved the services? listed below|approved the following|(?:service|services|request)\s+(?:is|are|has been|have been|was|were)\s+(?:partially\s+)?approved|has been (?:partially\s+)?approved|have been (?:partially\s+)?approved|approved services|authorized services|(?:approved|authorized) as follows|(?:were|are|have been) (?:approved|authorized)(?: as follows)?\s*:)/i;
 
 const DATE = String.raw`(\d{1,2})\/(\d{1,2})\/(\d{2,4})`;
 const DATE_RANGE = new RegExp(`${DATE}\\s*(?:-|to|through|thru|until)\\s*${DATE}`, "i");
 const START_DATE = new RegExp(`(?:start|from|begin(?:ning)?|effective)\\s*date\\s*:?\\s*${DATE}`, "i");
-const END_DATE = new RegExp(`(?:end|through|thru|expir(?:ation|es)?)\\s*date\\s*:?\\s*${DATE}`, "i");
+const END_DATE = new RegExp(`(?:end|to|through|thru|expir(?:ation|es)?)\\s*date\\s*:?\\s*${DATE}`, "i");
 
 const AUTH_NUMBER =
-  /\b(?:cert(?:ification)?|reference|ref|auth(?:orization)?|approval|case|tracking)\s*(?:#|no\.?|number)\s*:?\s*([A-Z0-9][A-Z0-9-]{4,})/i;
-const MEMBER_NAME = /\bmember\s+name\s*:\s*([A-Za-z][A-Za-z' .-]{1,60}?)\.?$/i;
+  /\b(?:cert(?:ification)?|reference|ref|auth(?:orization)?(?:\s+reference)?|approval|case|tracking)\s*(?:#|no\.?|number|id)\s*:?\s*([A-Z0-9][A-Z0-9-]{4,})/i;
+const MEMBER_NAME = /\b(?:member\s+name|authorization\s+for)\s*:\s*([A-Za-z][A-Za-z' .,-]{1,60}?)\.?$/i;
 const DEAR = /^dear\s+([A-Za-z][A-Za-z' .-]{1,60}?)\s*[:,]/i;
 const DOB = new RegExp(`\\b(?:member\\s+)?(?:dob|d\\.o\\.b\\.|date of birth)\\s*:?\\s*${DATE}`, "i");
 const COVERAGE = /\bcoverage\s+type\s*:\s*([A-Za-z][A-Za-z ]{1,40}?)\.?$/i;
@@ -142,18 +182,29 @@ function unitMinutes(statedHours: number | null, perWeek: boolean, units: number
   return DEFAULT_MINUTES_PER_UNIT;
 }
 
-type RawLine = { index: number; cptCode: string; serviceType: string | null; statedHours: number | null; perWeek: boolean; units: number | null };
+type RawLine = {
+  index: number;
+  cptCode: string;
+  serviceType: string | null;
+  statedHours: number | null;
+  perWeek: boolean;
+  units: number | null;
+  /** Portal table rows only: true when the row's status is Approved. */
+  approved?: boolean;
+  /** The code as printed, when it was a misprint corrected from the service. */
+  printedAs?: string;
+};
 
 function readCodeLine(line: string, index: number): RawLine | null {
   const m = line.match(CODE_LINE);
   if (m) {
     return {
       index,
-      cptCode: m[4].toUpperCase(),
+      cptCode: (m.groups?.code1 ?? m.groups?.code2 ?? "").toUpperCase(),
       serviceType: cleanService(m[1]),
       statedHours: Number(m[2]),
       perWeek: Boolean(m[3]),
-      units: num(m[5]),
+      units: num(m.groups?.units1 ?? m.groups?.units2 ?? "0"),
     };
   }
   const l = line.match(LOOSE_CODE);
@@ -161,7 +212,50 @@ function readCodeLine(line: string, index: number): RawLine | null {
     const before = cleanService(line.slice(0, l.index ?? 0).replace(/\(\s*$/, ""));
     return { index, cptCode: l[1].toUpperCase(), serviceType: before ?? cleanService(l[2]), statedHours: null, perWeek: false, units: num(l[3]) };
   }
+  const u = line.match(LOOSE_UNITS_FIRST);
+  if (u) {
+    const before = cleanService(line.slice(0, u.index ?? 0).replace(/\(\s*$/, ""));
+    return { index, cptCode: u[2].toUpperCase(), serviceType: before, statedHours: null, perWeek: false, units: num(u[1]) };
+  }
+  const h = line.match(CODE_HOURS);
+  if (h) {
+    // "(0 assessment, 2 treatment hours)" → 2: add up the numbers in the brackets.
+    const hours = (h[3].match(/\d+(?:\.\d+)?/g) ?? []).reduce((a, n) => a + Number(n), 0);
+    if (hours > 0) {
+      return { index, cptCode: h[1].toUpperCase(), serviceType: cleanService(h[2]), statedHours: hours, perWeek: Boolean(h[4]), units: null };
+    }
+  }
   return null;
+}
+
+/** Portal-table rows: the code on the date line, units + status a few lines below. */
+function readTableRows(lines: string[]): RawLine[] {
+  const rows: RawLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(TABLE_ROW);
+    if (!m) continue;
+    let units: number | null = null;
+    let approved = false;
+    for (let j = i + 1; j < Math.min(lines.length, i + 14); j++) {
+      if (TABLE_ROW.test(lines[j])) break;
+      const st = lines[j].match(TABLE_STATUS);
+      if (st) {
+        units = num(st[1]);
+        approved = /^approv/i.test(st[3].trim());
+        break;
+      }
+    }
+    // The description is long and cut off mid-word; the form uses the standard name.
+    rows.push({ index: i, cptCode: m[1].toUpperCase(), serviceType: null, statedHours: null, perWeek: false, units, approved });
+  }
+  return rows;
+}
+
+/** "Supervision of Technician … (91755 - 208 units)": not an ABA code — read it from the service. */
+function fixMisprint(r: RawLine): RawLine {
+  if (ABA_CODES.has(r.cptCode) || !/^9\d{4}$/.test(r.cptCode) || !r.serviceType) return r;
+  const guess = SERVICE_CODES.find(([re]) => re.test(r.serviceType ?? ""))?.[1];
+  return guess ? { ...r, cptCode: guess, printedAs: r.cptCode } : r;
 }
 
 function finishCode(r: RawLine, startDate: string | null, endDate: string | null): LetterCode {
@@ -173,6 +267,9 @@ function finishCode(r: RawLine, startDate: string | null, endDate: string | null
   else if (weeklyHours !== null && startDate && endDate) totalHours = round2((weeklyHours * spanDays(startDate, endDate)) / 7);
 
   let warning: string | null = null;
+  if (r.units === null && weeklyHours !== null && totalHours !== null) {
+    warning = `The letter gives ${weeklyHours} hrs a week, not units; ${totalHours} hrs is that weekly amount over the whole period. Check the total.`;
+  }
   if (r.units !== null && r.statedHours !== null) {
     if (r.perWeek && startDate && endDate) {
       const weeks = spanDays(startDate, endDate) / 7;
@@ -186,6 +283,10 @@ function finishCode(r: RawLine, startDate: string | null, endDate: string | null
         warning = `${r.statedHours} hrs is ${round2(expected)} units, but the letter says ${r.units}. Check this number against the letter.`;
       }
     }
+  }
+  if (r.printedAs) {
+    const note = `The letter prints this code as ${r.printedAs}, which is not an ABA code; from "${r.serviceType}" it was read as ${r.cptCode}. Check it.`;
+    warning = warning ? `${note} ${warning}` : note;
   }
   return {
     cptCode: r.cptCode,
@@ -223,28 +324,36 @@ function readRange(line: string): { start: string; end: string } | null {
 export function parseAuthorizationLetter(text: string): ParsedLetter {
   const lines = normalize(text);
   const warnings: string[] = [];
-  const raw = lines.map((l, i) => readCodeLine(l, i)).filter((r): r is RawLine => r !== null);
+  const tableRows = readTableRows(lines);
+  const table = tableRows.length > 0;
+  const raw = (table ? tableRows : lines.map((l, i) => readCodeLine(l, i)).filter((r): r is RawLine => r !== null)).map(fixMisprint);
 
-  // The approved list: lines after the first approval marker that has code
-  // lines after it. Without one, every code line counts.
+  // The approved list: lines after an approval marker. Prefer the LAST
+  // marker the codes follow DIRECTLY — a Fidelis letter says "the plan
+  // approval is only for: 3016 units" and "your service is approved for:"
+  // before listing the REQUESTED codes, and only then "we have approved the
+  // service listed below:" — the decision always comes after the request.
+  // Else the first marker with any codes after it. Without a marker every
+  // code line counts. A portal table says it per row.
   let marker = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (APPROVED_MARKER.test(lines[i]) && raw.some((r) => r.index > i)) {
-      marker = i;
-      break;
-    }
+  if (!table) {
+    const markers = lines.map((l, i) => (APPROVED_MARKER.test(l) ? i : -1)).filter((i) => i >= 0);
+    marker =
+      markers.filter((i) => raw.some((r) => r.index > i && r.index <= i + 4)).pop() ??
+      markers.find((i) => raw.some((r) => r.index > i)) ??
+      -1;
   }
-  const approvedRaw = marker >= 0 ? raw.filter((r) => r.index > marker) : raw;
-  const requestedRaw = marker >= 0 ? raw.filter((r) => r.index < marker) : [];
+  const approvedRaw = table ? raw.filter((r) => r.approved && r.units) : marker >= 0 ? raw.filter((r) => r.index > marker) : raw;
+  const requestedRaw = table ? raw.filter((r) => !(r.approved && r.units)) : marker >= 0 ? raw.filter((r) => r.index < marker) : [];
 
   // One line per code: the first after the marker (a denial letter repeats
   // the approved list); without a marker the LAST, since a letter states the
   // request before the decision.
   const byCode = new Map<string, RawLine>();
-  for (const r of marker >= 0 ? approvedRaw : [...approvedRaw].reverse()) {
+  for (const r of marker >= 0 || table ? approvedRaw : [...approvedRaw].reverse()) {
     const seen = byCode.get(r.cptCode);
     if (!seen) byCode.set(r.cptCode, r);
-    else if (marker < 0 && (seen.units !== r.units || seen.statedHours !== r.statedHours)) {
+    else if (marker < 0 && !table && (seen.units !== r.units || seen.statedHours !== r.statedHours)) {
       warnings.push(
         `${r.cptCode} is listed more than once with different numbers, and the letter does not say which were approved. The last one was used — check it.`,
       );
@@ -290,9 +399,9 @@ export function parseAuthorizationLetter(text: string): ParsedLetter {
   const joined = lines.join("\n");
   const payer = PAYERS.find(([re]) => re.test(joined))?.[1] ?? null;
 
-  if (codes.length === 0) warnings.push("No CPT codes with units were found in this letter.");
+  if (codes.length === 0) warnings.push("No approved CPT codes were found in this letter. Enter them from the letter.");
   if (!startDate || !endDate) warnings.push("The authorization dates were not found. Enter them from the letter.");
-  if (codes.length > 0 && marker < 0 && raw.length > 0) {
+  if (codes.length > 0 && marker < 0 && !table && raw.length > 0) {
     warnings.push("The letter does not clearly mark which services were approved — check the codes against it.");
   }
 
@@ -304,7 +413,7 @@ export function parseAuthorizationLetter(text: string): ParsedLetter {
     authNumber,
     startDate,
     endDate,
-    approvedSection: marker >= 0,
+    approvedSection: marker >= 0 || table,
     codes,
     notApproved,
     warnings,

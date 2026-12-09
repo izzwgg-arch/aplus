@@ -2609,6 +2609,21 @@ cross-check on the units.
   an OCR misread shows up. Verified on both real MVP letters (the e-mail
   printed to PDF and the scanned-style denial letter) and a photo of a page:
   every number matched.
+- **Letter layouts read (2026-12-09, checked against all 15 approval letters
+  in the clinic's client folders):** MVP's approval e-mail, both unit orders
+  ("(97153 - 3328 units)" and "(32 units 97151)"); MVP's adverse-determination
+  letter; MVP's **provider-portal printout**, a table whose rows are
+  "<from> <to> <code>" with "<authorized units> <consumed> <status>" a few
+  lines below; rows not "Approved" go to not-approved; and **Fidelis
+  letters**, which give HOURS per code ("97153 … (21 hours per week)"), with
+  the total worked out over the period and flagged on the line. Dates written
+  in words ("February 01, 2024") are read. When several approval headings sit
+  directly above code lists, the LAST one wins: a Fidelis letter says "your
+  service is approved for:" above the REQUESTED list and only later "we have
+  approved the service listed below:". A code that is not an ABA code
+  ("91755" on a supervision line, a real MVP misprint) is read from the
+  service wording, with a warning on the line. Letters with no codes (an
+  e-mail thread, a "540 visits" approval) fill only what they have.
 - **Weekly limit:** `ClientAuthorizationCode.weeklyHours` (migration
   `20261209000000_authorization_weekly_limit`, nullable, idempotent), a
   "Weekly limit (hrs)" box per code, shown as "32 hrs a week" in the card.

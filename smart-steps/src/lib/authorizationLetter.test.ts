@@ -123,3 +123,95 @@ test("nothing recognisable: warns instead of guessing", () => {
   assert.equal(p.startDate, null);
   assert.equal(p.warnings.length, 2);
 });
+
+test("units written before the code: '(32 units 97151)'", () => {
+  const p = parseAuthorizationLetter(`Authorization #: 123456789. Notice of approval.
+Member Name: Test Child.
+Member DOB: 02/14/2014.
+Hello,
+The following ABA services have been approved:
+Applied Behavior Analysis (ABA) Assessment for 8 hours (32 units 97151)
+Dates: 09/01/2026-10/01/2026`);
+  assert.equal(p.authNumber, "123456789");
+  assert.equal(p.startDate, "2026-09-01");
+  assert.equal(p.endDate, "2026-10-01");
+  assert.ok(p.approvedSection);
+  assert.deepEqual(
+    p.codes.map((c) => [c.cptCode, c.serviceType, c.units, c.totalHours, c.weeklyHours, c.warning]),
+    [["97151", "Applied Behavior Analysis (ABA) Assessment", 32, 8, null, null]],
+  );
+  assert.deepEqual(p.warnings, []);
+  // Without the "for N hours" part, the looser pattern still finds it.
+  const loose = parseAuthorizationLetter(`Approved services:
+ABA assessment 32 units 97151
+Dates: 09/01/2026-10/01/2026`);
+  assert.deepEqual(loose.codes.map((c) => [c.cptCode, c.units]), [["97151", 32]]);
+});
+
+test("MVP provider-portal table: units and status per row", () => {
+  const p = parseAuthorizationLetter(`Authorization Status Details
+Authorization Reference ID: 111222333 - Partially Approved
+Authorization For: TEST CHILD
+Date of Birth: 07/27/2016
+Effective Dates: 05/29/2026 - 11/25/2026 Primary
+From To Codes Description Units
+Authorized
+Units
+Consumed Status Reason
+05/29/2026 11/25/2026 97151
+Behavior identification assessment,
+administered by a physician or
+32 0 Approved Approval
+05/29/2026 11/25/2026 97153
+Adaptive behavior treatment by
+protocol, administered by
+2080 0 Approved MN-Not Med Nec
+MNR
+05/29/2026 11/25/2026 97154 Group adaptive behavior treatment
+0 0 Denied MN-Not Med Nec
+05/29/2026 11/25/2026 97156
+208 0 Approved Approval`);
+  assert.equal(p.authNumber, "111222333");
+  assert.equal(p.memberName, "TEST CHILD");
+  assert.equal(p.memberDob, "2016-07-27");
+  assert.equal(p.startDate, "2026-05-29");
+  assert.equal(p.endDate, "2026-11-25");
+  assert.ok(p.approvedSection);
+  assert.deepEqual(p.codes.map((c) => [c.cptCode, c.units, c.totalHours]), [["97151", 32, 8], ["97153", 2080, 520], ["97156", 208, 52]]);
+  assert.deepEqual(p.notApproved.map((n) => n.cptCode), ["97154"]);
+});
+
+test("Fidelis: hours per week, approved list after the requested one, dates in words", () => {
+  const p = parseAuthorizationLetter(`Reference #: 240000001
+Authorized From Date: February 01, 2024
+Authorized To Date: August 01, 2024
+On March 6, 2024, the plan approval is only for:
+3016 Units of Applied Behavior Analysis
+This means from February 01, 2024 to August 01, 2024, your service is approved for:
+3016 Units of Applied Behavior Analysis
+97151 assessment and treatment plan development (0 assessment, 2 treatment hours)
+97153 treatment by a Technician (28 hours per week)
+97154 group treatment (4 hours per week)
+Based on the information provided, we have approved the service listed below:
+97151 assessment and treatment plan development (0 assessment, 2 treatment hours)
+97153 treatment by a Technician (21 hours per week)`);
+  assert.equal(p.authNumber, "240000001");
+  assert.equal(p.startDate, "2024-02-01");
+  assert.equal(p.endDate, "2024-08-01");
+  assert.deepEqual(
+    p.codes.map((c) => [c.cptCode, c.units, c.weeklyHours, c.totalHours, Boolean(c.warning)]),
+    [["97151", null, null, 2, false], ["97153", null, 21, 546, true]],
+  );
+  assert.deepEqual(p.notApproved.map((n) => n.cptCode), ["97154"]);
+});
+
+test("'approved as requested' marker and a misprinted code", () => {
+  const p = parseAuthorizationLetter(`Cert #: 260000002.
+Initial ABA treatment is approved as requested from 9/1/2026 - 3/1/2027
+Direct 1:1 Treatment for 23 hours per week (97153 - 2400 units)
+Supervision of Technician for 2 hours per week (91755 - 208 units)`);
+  assert.ok(p.approvedSection);
+  assert.deepEqual(p.codes.map((c) => [c.cptCode, c.units]), [["97153", 2400], ["97155", 208]]);
+  assert.match(p.codes[1].warning ?? "", /91755/);
+  assert.equal(p.codes[0].warning, null);
+});
