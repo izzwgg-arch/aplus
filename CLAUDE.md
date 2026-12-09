@@ -434,6 +434,25 @@ PRESELECTS that client's assigned BCBA as a convenience, but the list itself is
 never filtered by assignment. The generate-report route resolves the chosen
 `bcbaUserId` server-side, so the minimal dropdown payload (no email) is enough.
 
+## Tracker client Assessments tab can create an assessment REPORT (2026-12-09)
+
+Before this, a clinical assessment report could only be started from the
+sidebar Assessments page (pick a template -> Create Report -> pick a client).
+A client's own Assessments tab only offered "New assessment", which is the
+SCORING-assessment flow, and its empty reports list just pointed back to the
+sidebar page.
+
+- The Create Client Report form moved to
+  `src/components/assessments/CreateReportModal.tsx` and is shared by both
+  pages, so the two cannot drift. It takes EITHER a fixed `template` (sidebar
+  page: client dropdown shown) OR a `templates` list plus a `fixedClient`
+  (client tab: template dropdown shown, client filled in). Picking a template
+  fills the title until the title is typed by hand.
+- The client tab header has **"New assessment report"** (gated on
+  `smartsteps.reports.create`) next to the renamed **"New scoring
+  assessment"**; the empty clinical-reports state has the same button. A
+  created report opens in the report editor, as from the sidebar.
+
 ## Tracker client assessments page tolerates a deleted report template (fixed 2026-11-02)
 
 The client Assessments page crashed ("Cannot read properties of null (reading

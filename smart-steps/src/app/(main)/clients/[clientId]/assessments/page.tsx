@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { ArrowLeft, Plus, ClipboardList, CheckCircle, Clock, FileText, ExternalLink, Trash2 } from "lucide-react";
@@ -9,6 +9,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { RequirePermission } from "@/components/common/RequirePermission";
 import { usePermissions } from "@/hooks/usePermissions";
+import { CreateReportModal, type ReportTemplateOption } from "@/components/assessments/CreateReportModal";
 
 type ClientAssessmentSummary = {
   id: string;
@@ -60,6 +61,32 @@ function ClientAssessmentsPageInner() {
   const canDeleteAssessment = can("smartsteps.assessments.delete");
   const canDeleteReport = can("smartsteps.reports.delete");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const router = useRouter();
+  // "New assessment report" here = the same Create Client Report form as the
+  // sidebar Assessments page, with this client filled in and a template picker.
+  const canCreateReport = can("smartsteps.reports.create");
+  const [showCreateReport, setShowCreateReport] = useState(false);
+
+  const { data: clientInfo } = useQuery<{ id: string; name: string }>({
+    queryKey: ["client-name", clientId],
+    queryFn: async () => {
+      const res = await fetch(`/smart-steps/api/clients/${clientId}`);
+      if (!res.ok) throw new Error("Failed");
+      const c = await res.json();
+      return { id: c.id, name: c.name };
+    },
+    enabled: !!clientId && showCreateReport,
+  });
+
+  const { data: reportTemplates } = useQuery<ReportTemplateOption[]>({
+    queryKey: ["report-templates"],
+    queryFn: async () => {
+      const res = await fetch("/smart-steps/api/report-templates");
+      if (!res.ok) throw new Error("Failed");
+      return res.json();
+    },
+    enabled: showCreateReport,
+  });
 
   async function deleteAssessment(a: ClientAssessmentSummary) {
     const ok = window.confirm(
@@ -150,14 +177,39 @@ function ClientAssessmentsPageInner() {
             </p>
           </div>
         </div>
-        <Link
-          href={`/clients/${clientId}/assessments/new`}
-          className="btn-primary tap-target inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
-        >
-          <Plus className="h-4 w-4" />
-          New assessment
-        </Link>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {canCreateReport && (
+            <button
+              type="button"
+              onClick={() => setShowCreateReport(true)}
+              className="btn-primary tap-target inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
+            >
+              <FileText className="h-4 w-4" />
+              New assessment report
+            </button>
+          )}
+          <Link
+            href={`/clients/${clientId}/assessments/new`}
+            className="btn-secondary tap-target inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            New scoring assessment
+          </Link>
+        </div>
       </motion.div>
+
+      {showCreateReport && clientInfo && (
+        <CreateReportModal
+          fixedClient={clientInfo}
+          templates={reportTemplates}
+          onClose={() => setShowCreateReport(false)}
+          onCreated={(reportId) => {
+            setShowCreateReport(false);
+            qc.invalidateQueries({ queryKey: ["client-reports", clientId] });
+            router.push(`/assessments/reports/${reportId}`);
+          }}
+        />
+      )}
 
       {error && (
         <div className="mb-4 rounded-2xl border border-[var(--accent-pink)]/30 bg-[var(--accent-pink)]/10 p-4 text-sm text-[var(--accent-pink)]">
@@ -264,13 +316,17 @@ function ClientAssessmentsPageInner() {
         <div className="rounded-2xl border border-dashed border-[var(--glass-border)] py-12 text-center">
           <FileText className="h-10 w-10 text-zinc-600 mx-auto mb-3" />
           <p className="text-zinc-400 font-medium mb-1">No clinical reports yet</p>
-          <p className="text-zinc-600 text-sm">
-            Generate a report from{" "}
-            <Link href="/assessments" className="text-[var(--accent-cyan)] hover:underline">
-              Assessment Templates
-            </Link>{" "}
-            to create a clinical report for this client.
-          </p>
+          {canCreateReport ? (
+            <button
+              type="button"
+              onClick={() => setShowCreateReport(true)}
+              className="btn-primary mt-2 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold"
+            >
+              <FileText className="h-4 w-4" /> New assessment report
+            </button>
+          ) : (
+            <p className="text-zinc-600 text-sm">No clinical report has been created for this client.</p>
+          )}
         </div>
       ) : (
         <motion.div
