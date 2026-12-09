@@ -1,7 +1,10 @@
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 
 export default function DashboardSelectPage() {
+  const { user, logout } = useAuth();
+
   useEffect(() => {
     const prefetchLikelyRoutes = () => {
       import("./aplus/ClientsPage");
@@ -32,6 +35,14 @@ export default function DashboardSelectPage() {
             <p>ABA data tracking workspace</p>
           </Link>
         </div>
+        {/* The sign-in page sends a signed-in person here, so this is the way to
+            switch when a shared computer signed in the wrong one. */}
+        <p className="mt-8 text-sm text-slate-500">
+          Signed in as <span className="font-semibold text-slate-700">{user?.fullName || user?.email || "this account"}</span>. Not you?{" "}
+          <button type="button" onClick={logout} className="font-medium text-blue-600 underline underline-offset-2 hover:text-blue-800">
+            Sign out
+          </button>
+        </p>
       </div>
     </div>
   );

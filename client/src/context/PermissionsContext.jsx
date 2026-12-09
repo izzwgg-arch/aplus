@@ -9,7 +9,7 @@ const PermissionsContext = createContext(null);
 const REFRESH_MS = 30000;
 
 export function PermissionsProvider({ children }) {
-  const { isAuthed } = useAuth();
+  const { isAuthed, token } = useAuth();
   const [permissions, setPermissions] = useState(null); // null = not loaded yet
   const [roleKey, setRoleKey] = useState(null);
   const [isLoading, setLoading] = useState(true);
@@ -32,7 +32,8 @@ export function PermissionsProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [isAuthed]);
+    // `token`: reload at once when a different person signs in.
+  }, [isAuthed, token]);
 
   useEffect(() => {
     load();

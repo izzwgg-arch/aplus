@@ -4,6 +4,7 @@ import api from "../../lib/api";
 import { useToast } from "../../context/ToastContext";
 import { useClientsListCache } from "../../context/ClientsListContext";
 import useHotkey from "../../hooks/useHotkey";
+import { recallView, rememberView } from "../../lib/viewMemory";
 
 const LIMIT = 50;
 const ANCHOR_KEY = "clients-anchor-id";
@@ -277,17 +278,17 @@ export default function ClientsPage() {
 
   // ── URL persistence ───────────────────────────────────────────────────────
   useEffect(() => {
-    sessionStorage.setItem("clients-dir-url", window.location.search);
+    rememberView("clients-dir-url", window.location.search);
   });
 
   const saveAnchor = useCallback((clientId) => {
-    sessionStorage.setItem(ANCHOR_KEY, clientId);
+    rememberView(ANCHOR_KEY, clientId);
   }, []);
 
   useEffect(() => {
     if (isLoading || anchorRestoredRef.current) return;
     anchorRestoredRef.current = true;
-    const anchorId = sessionStorage.getItem(ANCHOR_KEY);
+    const anchorId = recallView(ANCHOR_KEY);
     if (!anchorId) return;
     requestAnimationFrame(() => {
       try {

@@ -4,6 +4,7 @@ import api from "../../lib/api";
 import { useToast } from "../../context/ToastContext";
 import ClientFilesTab from "./ClientFilesTab";
 import { QuickBooksBalanceBadge, QuickBooksBalanceCard } from "../../components/payments/QuickBooksBalance";
+import { recallView } from "../../lib/viewMemory";
 
 // Tab configuration
 const TABS = [
@@ -190,7 +191,7 @@ export default function ClientDetailPage() {
     try {
       await api.delete(`/clients/${id}`);
       toast?.success("Client deleted.");
-      const saved = sessionStorage.getItem("clients-dir-url") || "";
+      const saved = recallView("clients-dir-url") || "";
       navigate(`/aplus/clients${saved}`);
     } catch (err) {
       toast?.error(err?.response?.data?.error || "Could not delete client.");
@@ -246,7 +247,7 @@ export default function ClientDetailPage() {
                 {/* Breadcrumb */}
                 <button
                   type="button"
-                  onClick={() => { const s = sessionStorage.getItem("clients-dir-url") || ""; navigate(`/aplus/clients${s}`); }}
+                  onClick={() => { const s = recallView("clients-dir-url") || ""; navigate(`/aplus/clients${s}`); }}
                   className="mb-1 inline-flex items-center gap-1 text-xs text-slate-400 hover:text-indigo-600 transition-colors"
                 >
                   <svg className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7"/></svg>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../../lib/api";
+import { readToken } from "../../lib/authStorage";
 import { useToast } from "../../context/ToastContext";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
@@ -864,7 +865,7 @@ export default function InvoicesPage() {
   };
 
   const openHtml = (id) => {
-    const token = localStorage.getItem("token");
+    const token = readToken();
     window.open(`${API_BASE}/invoices/${id}/html?token=${encodeURIComponent(token || "")}`, "_blank", "noopener");
   };
 

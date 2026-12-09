@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import api from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 
@@ -21,7 +21,7 @@ const DEV_ACCOUNTS = import.meta.env.DEV
 export default function LoginPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, isAuthed } = useAuth();
 
   const prefillEmail = searchParams.get("email") || "";
   const successKey = searchParams.get("success") || "";
@@ -43,7 +43,7 @@ export default function LoginPage() {
     try {
       const { data } = await api.post("/auth/login", { email: loginEmail.trim(), password: loginPassword });
       login(data.token, data.user);
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     } catch (err) {
       setError(err?.response?.data?.error || "Sign in failed. Please check your credentials.");
       setSubmitting(false);
@@ -60,6 +60,11 @@ export default function LoginPage() {
     setPassword(account.password);
     doLogin(account.email, account.password);
   };
+
+  // Already signed in: go straight in. Showing the empty form here read as "my
+  // password didn't work". The links from an invitation or a password reset name
+  // who should sign in, so those still get the form.
+  if (isAuthed && !prefillEmail && !successKey) return <Navigate to="/dashboard" replace />;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">

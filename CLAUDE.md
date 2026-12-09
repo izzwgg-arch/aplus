@@ -1135,6 +1135,35 @@ has the Scheduling app).
   settings missing, skipping send` is printed in both cases, so it proves
   nothing by itself.
 
+## A+ Scheduling sign-in page came back after a correct password (2026-12-09)
+
+Reported as a staff member's "page not working", then "sign-in page again",
+from a tablet. Her accounts were fine in both apps. Three defects, all in
+`client/src`:
+
+- **`LoginPage` never checked whether you were already signed in**, so Back, a
+  bookmark or a reload showed an empty form. It now goes to `/dashboard`
+  (except links carrying `?email=` / `?success=`, which name who should sign
+  in). Because Back no longer reaches the form, `DashboardSelectPage` shows
+  "Signed in as <name>. Not you? Sign out" — keep it: an office computer fills
+  in another person's saved password, and that is the way out.
+- **A browser that blocks saved site data looped forever**: the login only
+  reached React state, requests read `localStorage`, got 401 and went back to
+  `/login`. `lib/authStorage.js` is now the one place the login is read or
+  written, with an in-memory fallback (lasts until the page is reloaded).
+  `lib/viewMemory.js` does the same for `sessionStorage` view details, which
+  crashed the layout there. Do not call `localStorage` / `sessionStorage` bare.
+- **Any 401 wiped the login**, including a late answer to a request sent before
+  signing in, and it threw people off an invitation link. `lib/api.js` now signs
+  out only when the refused token is still the current one, through an event
+  `AuthContext` listens to. Tabs also follow each other's sign-in / sign-out.
+
+Tested against a stand-in server: the old build loops with storage blocked, the
+new one gets in. **Which of these hit her tablet is NOT confirmed**: no tablet
+sign-in of hers is in the 14 days of nginx logs; her two logged sign-ins that
+day came from an office Windows PC. **Not deployed to `/opt/aba` yet** (client
+only; live files match the base, `LoginPage.jsx` differs only by dev login).
+
 ### TWO PM2 daemons both run `aba-app` and fight over port 4000 (found 2026-11-24)
 
 The **root** PM2 (`/root/.pm2`, id 1, cwd `/opt/aba`) and the **aba** PM2

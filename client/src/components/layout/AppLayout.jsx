@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
 import ErrorBoundary from "../common/ErrorBoundary";
+import { recallView, rememberView } from "../../lib/viewMemory";
 
 export default function AppLayout() {
   const [open, setOpen] = useState(false);
@@ -17,7 +18,7 @@ export default function AppLayout() {
     const el = mainRef.current;
     if (!el) return;
     const key = `route-scroll:${routeKey}`;
-    const save = () => sessionStorage.setItem(key, String(el.scrollTop));
+    const save = () => rememberView(key, String(el.scrollTop));
     el.addEventListener("scroll", save, { passive: true });
     return () => {
       el.removeEventListener("scroll", save);
@@ -31,7 +32,7 @@ export default function AppLayout() {
     const el = mainRef.current;
     if (!el) return;
     const key = `route-scroll:${routeKey}`;
-    const saved = Number(sessionStorage.getItem(key) || "0");
+    const saved = Number(recallView(key) || "0");
     if (saved <= 0) return;
     const apply = () => { el.scrollTop = saved; };
     // Try at increasing delays to cover lazy-loaded content + data fetch
