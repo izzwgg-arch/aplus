@@ -1780,6 +1780,19 @@ export default function AppointmentsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Refresh appointments when the page becomes visible (tab switch, etc)
+  // This ensures client names are always current
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        softRefresh();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [softRefresh]);
+
   /* ── Navigation ── */
   function navigate(dir) {
     setViewDate((d) => {
@@ -1861,7 +1874,9 @@ export default function AppointmentsPage() {
         (a.fullName ?? "").trim().toLowerCase().localeCompare((b.fullName ?? "").trim().toLowerCase())
       );
     });
-  }, []);
+    // Refresh appointments to ensure new client is reflected everywhere
+    softRefresh();
+  }, [softRefresh]);
 
   /* ── Resize save — called by AppointmentCard when bottom-edge drag ends ──────
    * Performs an optimistic local update first, then persists via PUT.

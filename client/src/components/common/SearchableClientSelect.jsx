@@ -11,7 +11,7 @@ export function SearchableClientSelect({ clients, value, onChange, disabled }) {
   const inputRef = useRef(null);
   const containerRef = useRef(null);
 
-  // Filter clients based on search text
+  // Filter clients based on search text (name or phone)
   useEffect(() => {
     if (!searchText.trim()) {
       setFilteredClients(clients);
@@ -23,7 +23,15 @@ export function SearchableClientSelect({ clients, value, onChange, disabled }) {
       const fullName = client.fullName?.toLowerCase() || "";
       const firstName = client.firstName?.toLowerCase() || "";
       const lastName = client.lastName?.toLowerCase() || "";
-      
+      const phone = (client.phone || "").replace(/\D/g, "");
+      const phoneCell = (client.phoneCell || "").replace(/\D/g, "");
+      const searchNormalized = search.replace(/\D/g, "");
+
+      // Check if search is purely numeric (phone search)
+      if (/^\d+$/.test(searchNormalized)) {
+        return phone.includes(searchNormalized) || phoneCell.includes(searchNormalized);
+      }
+
       // Match if any word of the full name matches any word the user typed
       const searchWords = search.split(/\s+/).filter(Boolean);
       return searchWords.every(
@@ -33,7 +41,7 @@ export function SearchableClientSelect({ clients, value, onChange, disabled }) {
           lastName.includes(word)
       );
     });
-    
+
     setFilteredClients(filtered);
   }, [searchText, clients]);
 
@@ -106,7 +114,7 @@ export function SearchableClientSelect({ clients, value, onChange, disabled }) {
             ref={inputRef}
             type="text"
             className="saas-input pl-8 text-sm"
-            placeholder="Search client by name…"
+            placeholder="Search by name or phone…"
             value={searchText}
             onFocus={() => {
               if (!disabled) {
