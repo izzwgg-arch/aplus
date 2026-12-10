@@ -344,8 +344,8 @@ type ChildForLink = { id: string; name: string; timesheetClientId: string | null
 /**
  * Adds hours from the Management platform's timesheets to each code of each
  * authorization: used (every timesheet line in the period for the code's
- * services), billed (lines on a live invoice) and paid (lines on a PAID
- * invoice). Combined = hand-entered lines + timesheet lines, then summed up
+ * services), billed (lines on a live invoice) and paid (what the uploaded
+ * insurance files paid; for days they do not cover, lines on a PAID invoice). Combined = hand-entered lines + timesheet lines, then summed up
  * to the authorization. Never throws: if the timesheet app cannot be reached,
  * each code says so and keeps its hand-entered totals.
  */
@@ -373,14 +373,22 @@ export async function attachTimesheetUsage<T extends SerializedAuthorization>(
         return withState(base.shared.length > 0 ? "shared" : base.automatic ? "no_services" : "off");
       }
       if (!link.client || !feed) return withState("not_linked");
-      const ts = timesheetTotals(feed.rows, feed.invoices, {
-        timesheetClientId: link.client.id,
-        services: base.services,
-        startDate: a.startDate,
-        endDate: a.endDate,
-      });
+      const ts = timesheetTotals(
+        feed.rows,
+        feed.invoices,
+        {
+          timesheetClientId: link.client.id,
+          services: base.services,
+          startDate: a.startDate,
+          endDate: a.endDate,
+          cptCode: c.cptCode,
+        },
+        feed.paidDays,
+      );
       const usedHours = round2(c.manual.usedHours + ts.usedHours);
-      const billedHours = round2(c.manual.billedHours + ts.invoicedHours);
+      // Hours the insurance paid were billed, even if no invoice was made here.
+      const paidWithoutInvoice = ts.groups.reduce((n, g) => n + (g.invoiceId ? 0 : g.insurancePaidHours), 0);
+      const billedHours = round2(c.manual.billedHours + ts.invoicedHours + paidWithoutInvoice);
       return {
         ...c,
         usedHours,

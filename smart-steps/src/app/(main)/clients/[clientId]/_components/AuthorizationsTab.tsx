@@ -818,7 +818,7 @@ export function AuthorizationForm({
       )}
       <p className="text-[11px] text-zinc-500">
         Timesheet hours for this child inside the authorization dates count as used; hours on an invoice count as billed,
-        and hours on a paid invoice as paid.
+        and hours the insurance paid (from the files uploaded in the timesheet app), or on a paid invoice, as paid.
       </p>
 
       <div className="flex gap-2">
@@ -1112,6 +1112,12 @@ function UsageSection({
 /* ── Hours from the timesheet app ── */
 
 function invoiceChip(g: TimesheetGroup) {
+  // What the insurance really paid says more than the invoice's own status.
+  if (g.insurancePaidHours > 0) {
+    return g.insurancePaidHours >= g.hours - 0.01
+      ? { text: "Paid by insurance", cls: "border-emerald-500/30 bg-emerald-500/15 text-emerald-500" }
+      : { text: `${formatHours(g.insurancePaidHours)} paid`, cls: "border-sky-500/30 bg-sky-500/15 text-sky-500" };
+  }
   if (!g.invoiceId) {
     return { text: "Not invoiced yet", cls: "border-amber-500/30 bg-amber-500/15 text-amber-500" };
   }
@@ -1197,6 +1203,12 @@ function TimesheetSection({ code }: { code: AuthCode }) {
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
         {codeTitle(code)} · from the timesheet app ({code.timesheet.services.map(serviceLabel).join(" + ")})
       </p>
+      {t.insurancePaidHours > 0 && (
+        <p className="mb-2 text-xs text-emerald-500">
+          Insurance paid {formatHours(t.insurancePaidHours)} · {formatMoney(t.insurancePaidAmount)}, from the files uploaded in
+          the timesheet app.
+        </p>
+      )}
       {t.groups.length === 0 ? (
         <p className="text-xs text-zinc-500">No timesheet hours for this child in these dates yet.</p>
       ) : (

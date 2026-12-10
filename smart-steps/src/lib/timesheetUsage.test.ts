@@ -120,6 +120,42 @@ test("totals: period, services and child filter; invoiced, paid, not invoiced", 
   assert.deepEqual(t.daily, { "2026-11-02": 2, "2026-11-03": 1.5, "2026-11-04": 1, "2026-11-09": 1, "2026-12-01": 0.5 });
 });
 
+test("paid: insurance files decide the days they cover, the invoice decides the rest", () => {
+  const invoice = (status: string): FeedInvoice => ({ number: status, status, from: "", to: "", total: 0, paid: 0, lastPaymentDate: null });
+  const invoices = { paid: invoice("PAID"), draft: invoice("DRAFT") };
+  const row = (d: string, i: string, s = "DirectCare"): FeedRow => ({ c: "k1", d, s, m: 120, u: 8, a: 100, i });
+  const rows = [
+    row("2026-11-02", "draft"), // paid in full by the insurance
+    row("2026-11-03", "draft"), // paid for half
+    row("2026-11-04", "paid"), // invoice says paid, insurance denied it
+    row("2026-11-05", "paid"), // not in any file
+    row("2026-11-06", "draft"), // not in any file
+  ];
+  const paidDays = [
+    { c: "k1", d: "2026-11-02", code: "97153", u: 8, a: 77.04 },
+    { c: "k1", d: "2026-11-03", code: "97153", u: 4, a: 38.52 },
+    { c: "k1", d: "2026-11-04", code: "97153", u: 0, a: 0 },
+    { c: "k1", d: "2026-11-02", code: "97155", u: 4, a: 77.04 }, // other code
+    { c: "k2", d: "2026-11-02", code: "97153", u: 8, a: 77.04 }, // other child
+    { c: "k1", d: "2026-12-02", code: "97153", u: 8, a: 77.04 }, // after the period
+  ];
+  const opts = { timesheetClientId: "k1", services: ["DirectCare"], startDate: "2026-11-01", endDate: "2026-11-30" };
+  for (const cptCode of ["97153", null]) {
+    const t = timesheetTotals(rows, invoices, { ...opts, cptCode }, paidDays);
+    assert.equal(t.usedHours, 10);
+    assert.equal(t.insurancePaidHours, 3);
+    assert.equal(t.insurancePaidAmount, 115.56);
+    assert.equal(t.paidHours, 5);
+    assert.equal(t.paidAmount, 215.56);
+    assert.deepEqual(
+      Object.fromEntries(t.groups.map((g) => [g.invoiceId, g.insurancePaidHours])),
+      { draft: 3, paid: 0 },
+    );
+  }
+  // An older timesheet app that sends no paidDays behaves as before.
+  assert.equal(timesheetTotals(rows, invoices, opts).paidHours, 4);
+});
+
 test("a timesheet service is counted under only one code per authorization", () => {
   const r = assignServices([
     { id: "a", cptCode: "97151", serviceType: null, timesheetServices: null },

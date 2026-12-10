@@ -2556,6 +2556,18 @@ hundreds of timesheet lines and zero Tracker sessions).
   DRAFT and the last payment was entered 2026-10-14, so Paid reads ~$0 for
   recent periods until payments are recorded there.
 
+**Paid comes from the insurance's own files (2026-12-10).** The Management app
+has Invoices -> Insurance payments, where Medicaid remittance statements and MVP
+claim pages are uploaded; its feed now also sends `paidDays` (child, day, CPT
+code, units, dollars; zero units = denied). `timesheetTotals()` counts exactly
+what those files paid on every day they cover, and falls back to "invoice marked
+PAID" only for days they do not cover, so no day counts twice. Hours the
+insurance paid also count as billed when no invoice exists. The "Hours used &
+billed" view says how much came from the files. A feed without `paidDays`
+behaves as before. Known and NOT changed: **Used** for supervision (97155) adds
+the BCBA's and the therapist's timesheet lines for the same hour, while the
+insurance pays that hour once.
+
 **Several CPT codes per authorization, in hours AND units (2026-12-08).**
 Asked as "every authorization should have an option of all cpt codes not one
 code and we should be able to put in hrs and units". An authorization is now

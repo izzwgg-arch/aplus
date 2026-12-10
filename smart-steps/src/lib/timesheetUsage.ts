@@ -136,6 +136,19 @@ export type FeedInvoice = {
   lastPaymentDate: string | null;
 };
 
+/**
+ * What the insurance paid for one service day and CPT code, from the Medicaid /
+ * MVP files uploaded in the timesheet app (Invoices > Insurance payments), with
+ * corrections applied. Zero units = denied.
+ */
+export type FeedPaidDay = {
+  c: string; // Management client id
+  d: string; // service day YYYY-MM-DD
+  code: string; // CPT code
+  u: number; // 15-minute units paid
+  a: number; // dollars paid
+};
+
 export type FeedClient = { id: string; name: string; active: boolean };
 
 export type TimesheetFeed = {
@@ -145,6 +158,7 @@ export type TimesheetFeed = {
   clients: FeedClient[];
   invoices: Record<string, FeedInvoice>;
   rows: FeedRow[];
+  paidDays?: FeedPaidDay[];
 };
 
 /* ── Matching Tracker children to timesheet children ── */
@@ -233,6 +247,8 @@ export type TimesheetGroup = {
   hours: number;
   amount: number | null;
   days: number;
+  /** Of `hours`: how many the uploaded insurance files show as paid. */
+  insurancePaidHours: number;
 };
 
 export type TimesheetTotals = {
@@ -241,6 +257,9 @@ export type TimesheetTotals = {
   invoicedAmount: number;
   paidHours: number;
   paidAmount: number;
+  /** The part of paidHours / paidAmount that comes from uploaded insurance files. */
+  insurancePaidHours: number;
+  insurancePaidAmount: number;
   notInvoicedHours: number;
   groups: TimesheetGroup[];
   /** Hours per service day ("YYYY-MM-DD" → hours), for the week / month breakdown. */
@@ -253,11 +272,16 @@ export const isPaidStatus = (status: string | null | undefined) => status === "P
  * Sums the feed rows for one child that fall inside an authorization's
  * period and services. Invoiced rows are grouped by invoice; rows not yet
  * invoiced are grouped by month.
+ *
+ * Paid: a day the insurance's own files cover (`paidDays`) counts exactly what
+ * they paid, even if that is nothing. Only days they do not cover fall back to
+ * the invoice being marked paid, so no day is counted twice.
  */
 export function timesheetTotals(
   rows: FeedRow[],
   invoices: Record<string, FeedInvoice>,
-  opts: { timesheetClientId: string; services: string[]; startDate: string; endDate: string },
+  opts: { timesheetClientId: string; services: string[]; startDate: string; endDate: string; cptCode?: string | null },
+  paidDays: FeedPaidDay[] = [],
 ): TimesheetTotals {
   const wanted = new Set(opts.services);
   const groups = new Map<string, TimesheetGroup & { daySet: Set<string> }>();
@@ -267,6 +291,19 @@ export function timesheetTotals(
   let paidHours = 0;
   let paidAmount = 0;
   const daily: Record<string, number> = {};
+
+  const cpt = (opts.cptCode ?? "").replace(/\D/g, "");
+  const covered = new Map<string, number>(); // day → paid hours not yet matched to a timesheet row
+  let insurancePaidHours = 0;
+  let insurancePaidAmount = 0;
+  for (const p of paidDays) {
+    if (p.c !== opts.timesheetClientId || p.d < opts.startDate || p.d > opts.endDate) continue;
+    if (cpt ? p.code !== cpt : !defaultServicesFor(p.code, null).some((s) => wanted.has(s))) continue;
+    const hours = p.u / 4;
+    covered.set(p.d, (covered.get(p.d) ?? 0) + hours);
+    insurancePaidHours += hours;
+    insurancePaidAmount += p.a;
+  }
 
   for (const r of rows) {
     if (r.c !== opts.timesheetClientId || !wanted.has(r.s)) continue;
@@ -278,7 +315,7 @@ export function timesheetTotals(
     if (r.i && inv) {
       invoicedHours += hours;
       invoicedAmount += r.a ?? 0;
-      if (isPaidStatus(inv.status)) {
+      if (isPaidStatus(inv.status) && !covered.has(r.d)) {
         paidHours += hours;
         paidAmount += r.a ?? 0;
       }
@@ -297,11 +334,17 @@ export function timesheetTotals(
         hours: 0,
         amount: r.i && inv ? 0 : null,
         days: 0,
+        insurancePaidHours: 0,
         daySet: new Set(),
       };
       groups.set(key, g);
     }
     g.hours += hours;
+    const paidHere = Math.min(hours, covered.get(r.d) ?? 0);
+    if (paidHere > 0) {
+      g.insurancePaidHours += paidHere;
+      covered.set(r.d, (covered.get(r.d) ?? 0) - paidHere);
+    }
     if (g.amount !== null) g.amount += r.a ?? 0;
     if (r.d < g.from) g.from = r.d;
     if (r.d > g.to) g.to = r.d;
@@ -312,13 +355,16 @@ export function timesheetTotals(
     usedHours: round2(used),
     invoicedHours: round2(invoicedHours),
     invoicedAmount: round2(invoicedAmount),
-    paidHours: round2(paidHours),
-    paidAmount: round2(paidAmount),
+    paidHours: round2(paidHours + insurancePaidHours),
+    paidAmount: round2(paidAmount + insurancePaidAmount),
+    insurancePaidHours: round2(insurancePaidHours),
+    insurancePaidAmount: round2(insurancePaidAmount),
     notInvoicedHours: round2(used - invoicedHours),
     groups: Array.from(groups.values())
       .map(({ daySet, ...g }) => ({
         ...g,
         hours: round2(g.hours),
+        insurancePaidHours: round2(g.insurancePaidHours),
         amount: g.amount === null ? null : round2(g.amount),
         days: daySet.size,
       }))
