@@ -2566,6 +2566,12 @@ insurance paid also count as billed when no invoice exists. The "Hours used &
 billed" view says how much came from the files. A feed without `paidDays`
 behaves as before.
 
+**Files are uploaded in ONE place, the timesheet app.** The Authorizations page
+here has an "Upload insurance payments" button (shown to whoever can edit
+authorizations) that opens that page in a new tab; do not build a second upload
+here. Who may upload is decided there: admins, plus any role with "Record
+payments" (`invoices.payment`). Non-admins can remove only their own files.
+
 **Supervision counts ONCE even when both enter it (2026-12-10, user's rule).**
 The BCBA and the therapist each write the same supervision hour on their own
 timesheet. The feed now sends the BCBA's line and drops the therapist's "SV"
