@@ -2574,7 +2574,11 @@ the Management app (`lib/supervisionOnce.ts` there), so the Tracker's Used,
 Billed and week / month views follow with no code here. Do not add the
 therapist's hours back. On all timesheets: 1,408.67 -> 763.67 supervision hours,
 other services unchanged. Dollars: therapist SV lines are invoiced at $0 and
-now carry $0 in the feed instead of a share of the therapy amount.
+now carry $0 in the feed instead of a share of the therapy amount. Matching is
+by child and DAY: where the two entered the same hour under different dates (28
+found, mostly January 2026, BCBA two days later) both still count until a date
+is corrected in the timesheet app. Both apps deployed 2026-12-10 (Tracker
+`d7e97a7`, no migration); no insurance files had been uploaded yet.
 
 **Several CPT codes per authorization, in hours AND units (2026-12-08).**
 Asked as "every authorization should have an option of all cpt codes not one
