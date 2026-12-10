@@ -759,6 +759,35 @@ they were written that way; new entries should describe the defect, not the
 patient. The audit scripts print names at run time, which is fine — their
 output stays on the server and is not committed.
 
+## Tracker "Generate BT Note" — open the note now, or stay on Sessions (2026-12-10)
+
+Asked as "for each RBT the option to either jump to session notes after adding
+a session or add sessions first and go to notes separately". The user chose:
+**each person picks for themselves**, and the choice applies to the **Generate
+BT Note** button in the Session Snapshot drawer (the only place a session note
+is generated).
+
+- Under the button: **After generating: [Open the note] [Stay on Sessions]**.
+  The choice is remembered on the person's own account —
+  `User.openNoteAfterGenerate` (default `true`, migration
+  `20261210000000_user_open_note_after_generate`, idempotent), read and set
+  through `GET/PATCH /api/users/me/preferences`. That route takes no user id,
+  so it can only touch the caller's own row, and needs no permission beyond
+  being signed in. Nobody sets it for someone else; there is no staff-form
+  switch.
+- **Open the note**: the drawer navigates to
+  `/clients/[id]?tab=notes&openNote=<noteId>`; `SessionNotesTab` opens that
+  note in the editor (from the loaded list, or `GET /api/notes/[noteId]` when it
+  is not on the first page) and then drops the `openNote` param, so reload or
+  Back does not reopen it.
+- **Stay on Sessions**: the drawer closes, the list refreshes, and the card
+  shows "Needs therapist observation" until someone adds one.
+- Notes have no signing step; "sign" in the request means finishing the note
+  (observations + Save).
+- Verified 2026-12-10 against a throwaway PGlite DB as an RBT login: old
+  schema + migration twice = schema (`migrate diff` empty); both choices, and
+  the choice surviving a reload.
+
 ## Tracker BT session notes require the therapist's own observation (2026-10-22)
 
 A generated note reports what was ENTERED: trials, percentages, prompt codes,

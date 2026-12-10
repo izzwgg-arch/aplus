@@ -8,6 +8,7 @@ import {
   Plus, Search, FileCheck2,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { formatSessionHours, formatClockRange12h } from "@/lib/formatDuration";
@@ -287,13 +288,12 @@ function combineToIso(dateStr: string, timeStr: string): string | null {
 export function SessionSnapshotDrawer({
   sessionId,
   onClose,
-  onNoteGenerated,
 }: {
   sessionId: string | null;
   onClose: () => void;
-  onNoteGenerated?: () => void;
 }) {
   const qc = useQueryClient();
+  const router = useRouter();
   const { can } = usePermissions();
   const canDeleteSession = can("smartsteps.sessions.delete");
   const canEditSession   = can("smartsteps.sessions.edit");
@@ -327,6 +327,33 @@ export function SessionSnapshotDrawer({
     { result: "CORRECT", promptLevel: "", count: 1, notes: "" }
   );
 
+  /* What happens after "Generate BT Note" is each person's OWN choice,
+     remembered on their account (GET/PATCH /api/users/me/preferences). */
+  const { data: myPrefs } = useQuery<{ openNoteAfterGenerate: boolean }>({
+    queryKey: ["my-preferences"],
+    queryFn: async () => {
+      const res = await fetch("/smart-steps/api/users/me/preferences");
+      if (!res.ok) return { openNoteAfterGenerate: true };
+      return res.json();
+    },
+    staleTime: 5 * 60_000,
+  });
+  const openNoteAfter = myPrefs?.openNoteAfterGenerate ?? true;
+
+  async function setOpenNoteAfter(value: boolean) {
+    if (value === openNoteAfter) return;
+    qc.setQueryData(["my-preferences"], { openNoteAfterGenerate: value });
+    const res = await fetch("/smart-steps/api/users/me/preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ openNoteAfterGenerate: value }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      qc.setQueryData(["my-preferences"], { openNoteAfterGenerate: !value });
+      toast.error("Your choice could not be saved. Please try again.");
+    }
+  }
+
   function openTrialEntry(targetId: string) {
     setTrialTargetId(targetId);
     setTrialForm({ result: "CORRECT", promptLevel: "", count: 1, notes: "" });
@@ -357,11 +384,24 @@ export function SessionSnapshotDrawer({
         const err = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(err.error ?? "Failed to generate note");
       }
+      const created = await res.json().catch(() => ({})) as { note?: { id?: string; clientId?: string } };
+      qc.invalidateQueries({ queryKey: ["sessions"] });
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      qc.invalidateQueries({ queryKey: ["session-snapshot", sessionId] });
       /* The generated narrative is only the data half. Say plainly that the
-         note is not finished until the therapist adds their own observation. */
-      toast.success("Note generated. Open it in the Notes tab and add your own observations to finish it.");
-      onNoteGenerated?.();
-      onClose();
+         note is not finished until the therapist adds their own observation.
+         Where to go next is the person's OWN remembered choice (below the
+         button): open the note now, or stay on Sessions and finish it later. */
+      const noteId   = created.note?.id;
+      const clientId = created.note?.clientId ?? data?.clientId;
+      if (openNoteAfter && noteId && clientId) {
+        toast.success("Note generated. Add your observations and save to finish it.");
+        onClose();
+        router.replace(`/clients/${clientId}?tab=notes&openNote=${encodeURIComponent(noteId)}`, { scroll: false });
+      } else {
+        toast.success("Note generated. It is waiting in the Notes tab — add your observations when you are ready.");
+        onClose();
+      }
     } catch (e) {
       toast.error(String(e));
     } finally {
@@ -1374,7 +1414,8 @@ export function SessionSnapshotDrawer({
             </div>
 
             {/* ── Footer ── */}
-            <div className="flex items-center justify-between border-t border-[var(--glass-border)] px-5 py-3 gap-3">
+            <div className="border-t border-[var(--glass-border)] px-5 py-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2 text-xs">
                 {(data?.notesGenerated?.length ?? 0) > 0 ? (
                   <span className="inline-flex items-center gap-1.5 text-emerald-400">
@@ -1403,6 +1444,34 @@ export function SessionSnapshotDrawer({
                   }
                 </button>
               )}
+            </div>
+            {data && (
+              <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+                <span className="text-zinc-500">After generating:</span>
+                <div className="inline-flex rounded-lg border border-[var(--glass-border)] p-0.5" role="radiogroup" aria-label="After generating the note">
+                  {([
+                    { value: true,  label: "Open the note",   hint: "Open the new note right away to add your observations" },
+                    { value: false, label: "Stay on Sessions", hint: "Stay here and add your observations to the note later, from the Notes tab" },
+                  ] as const).map((o) => (
+                    <button
+                      key={String(o.value)}
+                      type="button"
+                      role="radio"
+                      aria-checked={openNoteAfter === o.value}
+                      title={o.hint}
+                      onClick={() => setOpenNoteAfter(o.value)}
+                      className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                        openNoteAfter === o.value
+                          ? "bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]"
+                          : "text-zinc-500 hover:text-zinc-300"
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             </div>
           </motion.div>
         </motion.div>

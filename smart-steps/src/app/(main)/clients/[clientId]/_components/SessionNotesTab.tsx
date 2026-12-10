@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -138,7 +139,34 @@ export function SessionNotesTab({ clientId, clientName = "Client", userName = ""
     staleTime: 0,
     refetchOnMount: true,
   });
-  const notes: NoteRecord[] = notesData?.pages.flat() ?? [];
+  const notes: NoteRecord[] = useMemo(() => notesData?.pages.flat() ?? [], [notesData]);
+
+  /* ── ?openNote=<id> — "Generate BT Note" with "Open the note" chosen lands
+     here and opens the new note straight in the editor. The param is cleared
+     once handled so a reload or Back does not reopen it. ── */
+  const router       = useRouter();
+  const searchParams = useSearchParams();
+  const openNoteId   = searchParams.get("openNote");
+  const handledOpen  = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openNoteId || handledOpen.current === openNoteId || isLoading) return;
+    handledOpen.current = openNoteId;
+    const clearParam = () =>
+      router.replace(`/clients/${clientId}?tab=notes`, { scroll: false });
+    // Use the loaded row when the note is on the first page; otherwise (e.g. a
+    // backdated session) load it on its own.
+    const loaded = notes.find((n) => n.id === openNoteId);
+    const lookup: Promise<NoteRecord> = loaded
+      ? Promise.resolve(loaded)
+      : fetch(`/smart-steps/api/notes/${encodeURIComponent(openNoteId)}`).then(async (res) => {
+          if (!res.ok) throw new Error();
+          return (await res.json()) as NoteRecord;
+        });
+    lookup
+      .then((note) => { if (note.clientId === clientId) setEditingNote(note); })
+      .catch(() => toast.error("The new note could not be opened. It is in the list below."))
+      .finally(clearParam);
+  }, [openNoteId, isLoading, notes, clientId, router]);
 
   /* ── Filtered (client-side provider search) ── */
   const displayed = filters.providerSearch

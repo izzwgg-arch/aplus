@@ -95,6 +95,10 @@ model User {
   // Per-person switch (staff form): may view and change insurance
   // authorizations of their ASSIGNED clients, whatever their role.
   authorizationsAccess Boolean              @default(false)
+  // The person's OWN choice (set by them, beside "Generate BT Note"): after
+  // generating a session note, open it right away (true) or stay on the
+  // Sessions tab and add observations later (false).
+  openNoteAfterGenerate Boolean             @default(true)
   invitedAt            DateTime? // set when the account was created via email invite; cleared once accepted
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt

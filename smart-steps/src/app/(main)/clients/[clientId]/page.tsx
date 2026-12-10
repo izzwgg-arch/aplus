@@ -787,10 +787,6 @@ function ClientHubInner() {
       <SessionSnapshotDrawer
         sessionId={selectedSessionId}
         onClose={() => setSelectedSessionId(null)}
-        onNoteGenerated={() => {
-          setSelectedSessionId(null);
-          setTab("notes");
-        }}
       />
     </div>
   );
