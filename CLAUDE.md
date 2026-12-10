@@ -763,18 +763,21 @@ output stays on the server and is not committed.
 
 Asked as "for each RBT the option to either jump to session notes after adding
 a session or add sessions first and go to notes separately". The user chose:
-**each person picks for themselves**, and the choice applies to the **Generate
-BT Note** button in the Session Snapshot drawer (the only place a session note
-is generated).
+**each person picks for themselves, ONCE, in general** — not per note. The
+choice applies to the **Generate BT Note** button in the Session Snapshot
+drawer (the only place a session note is generated).
 
-- Under the button: **After generating: [Open the note] [Stay on Sessions]**.
-  The choice is remembered on the person's own account —
-  `User.openNoteAfterGenerate` (default `true`, migration
-  `20261210000000_user_open_note_after_generate`, idempotent), read and set
-  through `GET/PATCH /api/users/me/preferences`. That route takes no user id,
-  so it can only touch the caller's own row, and needs no permission beyond
-  being signed in. Nobody sets it for someone else; there is no staff-form
-  switch.
+- **Settings → Session notes** (visible to everyone): "Open the note right
+  away" / "Stay on Sessions". The first version put this picker under the
+  Generate button in every drawer; the user asked for it to be a general
+  setting instead, so the drawer has NO picker — do not put one back.
+- Stored on the person's own account: `User.openNoteAfterGenerate` (default
+  `true`, migration `20261210000000_user_open_note_after_generate`,
+  idempotent), read and set through `GET/PATCH /api/users/me/preferences`.
+  That route takes no user id, so it can only touch the caller's own row, and
+  needs no permission beyond being signed in. Nobody sets it for someone else.
+  `src/hooks/useMyPreferences.ts` (query key `["my-preferences"]`) is the one
+  reader/writer, used by Settings and the drawer.
 - **Open the note**: the drawer navigates to
   `/clients/[id]?tab=notes&openNote=<noteId>`; `SessionNotesTab` opens that
   note in the editor (from the loaded list, or `GET /api/notes/[noteId]` when it
@@ -785,8 +788,8 @@ is generated).
 - Notes have no signing step; "sign" in the request means finishing the note
   (observations + Save).
 - Verified 2026-12-10 against a throwaway PGlite DB as an RBT login: old
-  schema + migration twice = schema (`migrate diff` empty); both choices, and
-  the choice surviving a reload.
+  schema + migration twice = schema (`migrate diff` empty); the Settings card
+  saves and survives a reload, and the drawer follows each choice.
 
 ## Tracker BT session notes require the therapist's own observation (2026-10-22)
 

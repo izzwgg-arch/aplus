@@ -4,9 +4,10 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { motion } from "framer-motion";
 import Link from "next/link";
-import { Moon, Sun, Monitor, Shield, Database, User, Building2, Upload, ShieldCheck, LifeBuoy, Mail } from "lucide-react";
+import { Moon, Sun, Monitor, Shield, Database, User, Building2, Upload, ShieldCheck, LifeBuoy, Mail, FileText } from "lucide-react";
 import { useThemeStore } from "@/store/themeStore";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useMyPreferences } from "@/hooks/useMyPreferences";
 import { toast } from "sonner";
 
 type OrgSettings = {
@@ -47,6 +48,7 @@ export default function SettingsPage() {
   const { theme, setTheme, resolved } = useThemeStore();
   const { data: session } = useSession();
   const { can } = usePermissions();
+  const { prefs: myPrefs, isLoading: myPrefsLoading, update: updateMyPrefs } = useMyPreferences();
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", resolved);
@@ -303,6 +305,49 @@ export default function SettingsPage() {
               {label}
             </button>
           ))}
+        </div>
+      </motion.section>
+
+      {/* Session notes — the person's OWN choice, for every session */}
+      <motion.section
+        initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.07 }}
+        className="glass-card rounded-2xl p-5 mb-4"
+      >
+        <div className="flex items-center gap-3 mb-1">
+          <FileText className="h-5 w-5 text-[var(--accent-cyan)]" />
+          <h2 className="font-semibold text-[var(--foreground)]">Session notes</h2>
+        </div>
+        <p className="text-sm text-zinc-500 mb-4">
+          When you press <span className="font-medium text-zinc-400">Generate BT Note</span> on a session:
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row" role="radiogroup" aria-label="After generating a session note">
+          {([
+            { value: true,  label: "Open the note right away",  hint: "Add your observations and save while the session is fresh." },
+            { value: false, label: "Stay on Sessions",          hint: "Enter all your sessions first; finish the notes later from the Notes tab." },
+          ] as const).map((o) => {
+            const active = !myPrefsLoading && myPrefs.openNoteAfterGenerate === o.value;
+            return (
+              <button
+                key={String(o.value)}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={myPrefsLoading}
+                onClick={async () => {
+                  if (myPrefs.openNoteAfterGenerate === o.value) return;
+                  if (await updateMyPrefs({ openNoteAfterGenerate: o.value })) toast.success("Saved");
+                }}
+                className={`min-h-[48px] flex-1 rounded-xl px-4 py-3 text-left text-sm transition-all disabled:opacity-60 ${
+                  active
+                    ? "bg-[var(--accent-cyan)]/20 text-[var(--accent-cyan)] ring-1 ring-[var(--accent-cyan)]/50"
+                    : "bg-[var(--glass-bg)] text-zinc-400 hover:text-[var(--foreground)]"
+                }`}
+              >
+                <span className="block font-semibold">{o.label}</span>
+                <span className="mt-0.5 block text-xs opacity-80">{o.hint}</span>
+              </button>
+            );
+          })}
         </div>
       </motion.section>
 
