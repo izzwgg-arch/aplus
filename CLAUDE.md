@@ -2571,6 +2571,7 @@ here has an "Upload insurance payments" button (shown to whoever can edit
 authorizations) that opens that page in a new tab; do not build a second upload
 here. Who may upload is decided there: admins, plus any role with "Record
 payments" (`invoices.payment`). Non-admins can remove only their own files.
+Live in both apps since 2026-12-10 (Tracker `3a01abb`).
 
 **Supervision counts ONCE even when both enter it (2026-12-10, user's rule).**
 The BCBA and the therapist each write the same supervision hour on their own
