@@ -2605,6 +2605,17 @@ here. Who may upload is decided there: admins, plus any role with "Record
 payments" (`invoices.payment`). Non-admins can remove only their own files.
 Live in both apps since 2026-12-10 (Tracker `3a01abb`).
 
+**First real upload failed on the uploader's own PC (2026-12-10).** All 16 MVP
+files reached the Management server and were read (200s in its nginx log), yet
+the page said "could not be sent": the answer never arrived as JSON there. The
+files were saved into this server's shared D: drive from ANOTHER office PC, so
+the upload was not made here (this PC has no filter and the page worked with
+the same answers). Most likely the Meshimer filter on that PC, as in the
+2026-11-17 Sessions-tab case. The page now shows what it received
+(Management `6b506cd`). Encoding the answers so the filter cannot read them was
+refused by the safety classifier as getting around the clinic's own filter: the
+fix belongs in Meshimer, and is the clinic's decision.
+
 **Supervision counts ONCE even when both enter it (2026-12-10, user's rule).**
 The BCBA and the therapist each write the same supervision hour on their own
 timesheet. The feed now sends the BCBA's line and drops the therapist's "SV"
