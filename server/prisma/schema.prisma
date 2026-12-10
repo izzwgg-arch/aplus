@@ -419,6 +419,7 @@ model Invoice {
   updatedAt           DateTime       @updatedAt
   appointment         Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
   client              Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  transportation      Transportation?
   lineItems           InvoiceLineItem[]
   payments            Payment[]
   activities          InvoiceActivity[]
@@ -815,6 +816,7 @@ model ReminderJob {
 model Transportation {
   id                        String          @id @default(cuid())
   clientId                  String
+  invoiceId                 String?         @unique
   serviceDate               DateTime
   description               String?
   amount                    Float           @default(0)
@@ -828,10 +830,12 @@ model Transportation {
   createdAt                 DateTime        @default(now())
   updatedAt                 DateTime        @updatedAt
   client                    Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  invoice                   Invoice?        @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
 
   @@index([clientId])
   @@index([serviceDate])
   @@index([paymentStatus])
+  @@index([invoiceId])
 }
 
 model InboundSmsEvent {

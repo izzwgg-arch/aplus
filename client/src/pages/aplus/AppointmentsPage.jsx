@@ -1791,7 +1791,7 @@ export default function AppointmentsPage() {
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [softRefresh]);
+  }, []);
 
   /* ── Navigation ── */
   function navigate(dir) {
@@ -1874,9 +1874,7 @@ export default function AppointmentsPage() {
         (a.fullName ?? "").trim().toLowerCase().localeCompare((b.fullName ?? "").trim().toLowerCase())
       );
     });
-    // Refresh appointments to ensure new client is reflected everywhere
-    softRefresh();
-  }, [softRefresh]);
+  }, []);
 
   /* ── Resize save — called by AppointmentCard when bottom-edge drag ends ──────
    * Performs an optimistic local update first, then persists via PUT.
