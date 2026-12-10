@@ -5,6 +5,8 @@ import { requirePermission } from "../middleware/permissions.js";
 import { requireString, asNumber, asOptionalString } from "../utils/validation.js";
 import { writeAuditLog } from "../services/auditLogService.js";
 import { syncTransportationToQuickbooks } from "../services/integrations/quickbooks/quickbooksService.js";
+import { createInvoiceFromTransportation } from "../services/invoices/transportationInvoiceService.js";
+import { syncInvoiceToQuickbooks } from "../services/integrations/quickbooks/quickbooksService.js";
 
 const router = express.Router();
 
@@ -29,7 +31,10 @@ router.get("/", requireAuth, async (req, res) => {
     const [logs, total] = await Promise.all([
       prisma.transportation.findMany({
         where,
-        include: { client: { select: { id: true, fullName: true, firstName: true, lastName: true } } },
+        include: {
+          client: { select: { id: true, fullName: true, firstName: true, lastName: true } },
+          invoice: { select: { id: true, invoiceNumber: true, status: true, total: true, qbSyncStatus: true } }
+        },
         orderBy: { serviceDate: "desc" },
         take: Math.min(asNumber(limit), 500),
         skip: asNumber(offset)
@@ -70,7 +75,10 @@ router.get("/weekly-summary", requireAuth, async (req, res) => {
           lte: weekEnd
         }
       },
-      include: { client: { select: { id: true, fullName: true, firstName: true, lastName: true } } },
+      include: {
+        client: { select: { id: true, fullName: true, firstName: true, lastName: true } },
+        invoice: { select: { id: true, invoiceNumber: true, status: true, total: true, qbSyncStatus: true } }
+      },
       orderBy: { serviceDate: "asc" }
     });
 
@@ -112,7 +120,7 @@ router.get("/weekly-summary", requireAuth, async (req, res) => {
 
 /**
  * POST /api/transportation
- * Create a new transportation log entry
+ * Create a new transportation log entry and auto-generate invoice + QB sync
  */
 router.post("/", requireAuth, async (req, res) => {
   try {
@@ -150,7 +158,21 @@ router.post("/", requireAuth, async (req, res) => {
       });
     } catch (auditErr) {
       console.error("[POST /api/transportation] Audit log failed:", auditErr?.message);
-      // Don't fail the save if audit logging fails, just log it
+    }
+
+    // Create invoice and sync to QB (non-blocking)
+    try {
+      const invoice = await createInvoiceFromTransportation(log.id);
+
+      // Sync to QuickBooks asynchronously
+      setImmediate(() => {
+        syncInvoiceToQuickbooks(invoice.id).catch((err) => {
+          console.error("[POST /api/transportation] QB sync failed:", err?.message);
+        });
+      });
+    } catch (err) {
+      console.error("[POST /api/transportation] Invoice creation failed:", err?.message);
+      // Don't fail the transportation creation if invoice fails
     }
 
     res.status(201).json(log);
