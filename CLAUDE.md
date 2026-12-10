@@ -2528,8 +2528,8 @@ hundreds of timesheet lines and zero Tracker sessions).
   not_configured, plus groups per invoice, and per month for not-invoiced).
   If the feed is down, cards say so and show hand-entered hours only.
 - **Which services count** (`ClientAuthorization.timesheetServices`, NULL =
-  automatic): 97153 → DirectCare, 97155 → Supervision (RBT "SV" lines AND BCBA
-  supervision lines), 97156 → ParentTraining, 97151 → Assessment +
+  automatic): 97153 → DirectCare, 97155 → Supervision (the BCBA's line, or the
+  RBT's "SV" line when there is no BCBA line that day), 97156 → ParentTraining, 97151 → Assessment +
   TreatmentPlanning, 97152 → Assessment, group codes → none; without a code,
   from the service-type text. Overridable per authorization in the form
   ("Hours from the timesheet app"); "NONE" = off. BCBA lines with no written
@@ -2564,9 +2564,17 @@ what those files paid on every day they cover, and falls back to "invoice marked
 PAID" only for days they do not cover, so no day counts twice. Hours the
 insurance paid also count as billed when no invoice exists. The "Hours used &
 billed" view says how much came from the files. A feed without `paidDays`
-behaves as before. Known and NOT changed: **Used** for supervision (97155) adds
-the BCBA's and the therapist's timesheet lines for the same hour, while the
-insurance pays that hour once.
+behaves as before.
+
+**Supervision counts ONCE even when both enter it (2026-12-10, user's rule).**
+The BCBA and the therapist each write the same supervision hour on their own
+timesheet. The feed now sends the BCBA's line and drops the therapist's "SV"
+line for that child and day; with no BCBA line the therapist's counts. Done in
+the Management app (`lib/supervisionOnce.ts` there), so the Tracker's Used,
+Billed and week / month views follow with no code here. Do not add the
+therapist's hours back. On all timesheets: 1,408.67 -> 763.67 supervision hours,
+other services unchanged. Dollars: therapist SV lines are invoiced at $0 and
+now carry $0 in the feed instead of a share of the therapy amount.
 
 **Several CPT codes per authorization, in hours AND units (2026-12-08).**
 Asked as "every authorization should have an option of all cpt codes not one
