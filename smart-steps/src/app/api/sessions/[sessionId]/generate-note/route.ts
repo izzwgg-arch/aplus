@@ -8,15 +8,8 @@ import {
   type SessionTargetSummary,
   type BehaviorRecord,
 } from "@/lib/sessionNoteData";
-import {
-  voiceSeed,
-  openingSentence,
-  dataSentence,
-  noDataSentence,
-  addedOnlySentence,
-  behaviorSentence,
-  noBehaviorSentence,
-} from "@/lib/btNoteVoice";
+import { voiceSeed } from "@/lib/btNoteVoice";
+import { renderBtNoteContent, type BtNoteFacts } from "@/lib/btNoteContent";
 import { formatClinicDate, clinicServiceDate } from "@/lib/clinicTime";
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -48,14 +41,8 @@ function generateBTNoteContent(opts: {
   mode:           string;
   sessionTargets: SessionTargetSummary[];
   behaviors:      BehaviorRecord[];
-}): { title: string; content: string; recommendations: string; nextSteps: string } {
+}): { title: string; content: string } {
   const { sessionId, clientName, providerName, sessionDate, mode, sessionTargets, behaviors } = opts;
-  const seed = voiceSeed(sessionId);
-
-  // The clinic's calendar day, NOT the server's (Berlin) — see clinicTime.ts.
-  const dateStr   = formatClinicDate(sessionDate, { month: "long", day: "numeric", year: "numeric" });
-  const shortDate = formatClinicDate(sessionDate);
-  const modeLabel = mode === "DTT" ? "Discrete Trial Training (DTT)" : mode;
 
   /* Only goals that actually have trials count toward the session's accuracy —
      a goal attached by hand with no data would otherwise score 0% and drag the
@@ -67,104 +54,42 @@ function generateBTNoteContent(opts: {
     ? Math.round(scoredTargets.reduce((s, t) => s + t.percentage, 0) / scoredTargets.length)
     : 0;
 
-  /* ── Summary: one sentence of context, one of data. ── */
-  const summaryParts: string[] = [
-    openingSentence(seed, { clientName, modeLabel, dateStr, providerName }),
-    totalTrials > 0
-      ? dataSentence(seed, { totalTrials, goalCount: scoredTargets.length, overallPct })
-      : noDataSentence(seed),
-    addedOnly.length > 0 ? addedOnlySentence(seed, addedOnly.length) : "",
-  ].filter(Boolean) as string[];
-
-  /* ── One line per goal: the numbers, nothing restated. ── */
-  const goalLines: string[] = [];
-  for (const t of scoredTargets) {
-    const prompts   = formatPromptCodes(t.promptCodes);
-    const phaseNote = t.phase === "MASTERED" ? " Mastery criteria met." : "";
-    goalLines.push(
-      `  • ${t.targetTitle} (${goalLabel(t)}): ${t.trialCount} trial${t.trialCount !== 1 ? "s" : ""}, ${t.percentage}%, ${prompts}.${phaseNote}${t.notes.length > 0 ? ` ${t.notes.join("; ")}.` : ""}`
-    );
-  }
-  /* Goals worked on without trial data still belong in the note — they were
-     part of the session, they are just reported qualitatively. */
-  for (const t of addedOnly) {
-    goalLines.push(
-      `  • ${t.targetTitle} (${goalLabel(t)}): addressed, no data.${t.addedNote ? ` ${t.addedNote}` : ""}`
-    );
-  }
-
-  const masteredTargets = scoredTargets.filter((t) => t.phase === "MASTERED");
-  const newTargets      = scoredTargets.filter((t) => t.phase === "NEW" || t.phase === "BASELINE");
-
-  /* ── Behavior: only what was actually recorded. ── */
-  let behaviorLine: string;
+  /* Behavior: only what was actually recorded. */
+  let behavior: BtNoteFacts["behavior"] = null;
   if (behaviors.length > 0) {
     const byType = new Map<string, number>();
     for (const b of behaviors) byType.set(b.type, (byType.get(b.type) ?? 0) + 1);
-    const counts = Array.from(byType).map(([type, count]) => `${count} ${type.toLowerCase()}`).join(", ");
-    const abc = behaviors.filter((b) => b.antecedent || b.consequence).length;
-    behaviorLine = "  " + behaviorSentence(seed, counts, abc);
-  } else {
-    behaviorLine = "  " + noBehaviorSentence(seed, clientName);
+    behavior = {
+      counts: Array.from(byType).map(([type, count]) => `${count} ${type.toLowerCase()}`).join(", "),
+      abc:    behaviors.filter((b) => b.antecedent || b.consequence).length,
+    };
   }
 
-  const sections: string[] = [
-    "SESSION SUMMARY",
-    summaryParts.join(" "),
-    "",
-    "GOALS & DATA",
-    goalLines.length > 0 ? goalLines.join("\n") : "  No goals recorded.",
-    "",
-    "BEHAVIOR",
-    behaviorLine,
-  ];
+  const content = renderBtNoteContent(voiceSeed(sessionId), {
+    clientName,
+    providerName,
+    // The clinic's calendar day, NOT the server's (Berlin) — see clinicTime.ts.
+    dateStr:   formatClinicDate(sessionDate, { month: "long", day: "numeric", year: "numeric" }),
+    modeLabel: mode === "DTT" ? "Discrete Trial Training (DTT)" : mode,
+    goals: scoredTargets.map((t) => ({
+      title:    t.targetTitle,
+      category: goalLabel(t),
+      trials:   t.trialCount,
+      pct:      t.percentage,
+      prompts:  formatPromptCodes(t.promptCodes),
+      mastered: t.phase === "MASTERED",
+      notes:    t.notes.join("; "),
+    })),
+    /* Goals worked on without trial data still belong in the note. */
+    added: addedOnly.map((t) => ({ title: t.targetTitle, category: goalLabel(t), note: t.addedNote ?? "" })),
+    totalTrials,
+    overallPct,
+    behavior,
+  });
 
-  /* ── Recommendations: data-driven only; one fallback when there is nothing
-     the data says. ── */
-  const recLines: string[] = [];
-  const lowAcc  = scoredTargets.filter((t) => t.percentage < 60 && t.trialCount >= 3);
-  const highAcc = scoredTargets.filter((t) => t.percentage >= 80 && t.trialCount >= 3 && t.phase !== "MASTERED");
-
-  if (lowAcc.length > 0) {
-    recLines.push(`  • Review prompting and reinforcement below 60%: ${lowAcc.map((t) => t.targetTitle).join(", ")}.`);
-  }
-  if (highAcc.length > 0) {
-    recLines.push(`  • Consider advancing or probing generalization at or above 80%: ${highAcc.map((t) => t.targetTitle).join(", ")}.`);
-  }
-  if (masteredTargets.length > 0) {
-    recLines.push(`  • Begin maintenance probes: ${masteredTargets.map((t) => t.targetTitle).join(", ")}.`);
-  }
-  if (recLines.length === 0) {
-    recLines.push(`  • Continue the current treatment plan as written.`);
-  }
-
-  /* ── Next session: at most two concrete items. ── */
-  const nextLines: string[] = [];
-  if (addedOnly.length > 0) {
-    nextLines.push(`  • Collect data on: ${addedOnly.slice(0, 3).map((t) => t.targetTitle).join(", ")}.`);
-  }
-  if (lowAcc.length > 0) {
-    nextLines.push(`  • Adjust teaching procedures for targets below 60%.`);
-  } else if (newTargets.length > 0) {
-    nextLines.push(`  • Continue baseline data collection on newly introduced goals.`);
-  } else if (masteredTargets.length > 0) {
-    nextLines.push(`  • Identify replacement targets for mastered goals.`);
-  }
-  if (nextLines.length === 0) {
-    const inProgress = sessionTargets.filter((t) => t.phase !== "MASTERED");
-    nextLines.push(
-      inProgress.length > 0
-        ? `  • Continue acquisition targets: ${inProgress.slice(0, 3).map((t) => t.targetTitle).join(", ")}.`
-        : `  • Continue implementation of the current treatment plan.`
-    );
-  }
-
-  return {
-    title:           `BT Session Note – ${shortDate}`,
-    content:         sections.join("\n"),
-    recommendations: recLines.join("\n"),
-    nextSteps:       nextLines.join("\n"),
-  };
+  /* No Recommendations / Next Session Focus: removed 2026-12-14 at the
+     clinic's request — they were the same generic lines on every note. */
+  return { title: `BT Session Note – ${formatClinicDate(sessionDate)}`, content };
 }
 
 /* ─── Route handler ──────────────────────────────────────────────────────── */
@@ -214,8 +139,6 @@ export async function POST(
         serviceDate:     clinicServiceDate(s.startedAt),
         providerName:    s.user?.name ?? null,
         content:         generated.content,
-        recommendations: generated.recommendations,
-        nextSteps:       generated.nextSteps,
         isGenerated:     true,
       },
     });

@@ -1073,8 +1073,10 @@ export function NoteEditorModal({
               </div>
             )}
 
-            {/* Recommendations — BT and BCBA */}
-            {(isBt || isBcba) && (
+            {/* Recommendations — BCBA notes. BT notes no longer carry one
+                (removed 2026-12-14); the box shows on a BT note only if it
+                already holds text somebody typed. */}
+            {(isBcba || (isBt && !!note?.recommendations?.trim())) && (
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400 mb-2">Recommendations</label>
                 <textarea
@@ -1087,8 +1089,9 @@ export function NoteEditorModal({
               </div>
             )}
 
-            {/* Next steps — BT */}
-            {isBt && (
+            {/* Next Session Focus — removed from BT notes 2026-12-14; shown
+                only when the note already holds text somebody typed. */}
+            {isBt && !!note?.nextSteps?.trim() && (
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wide text-zinc-400 mb-2">Next Session Focus</label>
                 <textarea

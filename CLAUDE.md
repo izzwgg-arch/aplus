@@ -1004,6 +1004,36 @@ No consumer parses these headers (checked) — the note body is free text — so
 renaming PROGRESS to GOALS & DATA is safe. Notes are point-in-time snapshots,
 so existing notes keep their old long text.
 
+## Tracker BT notes: no Recommendations / Next Session Focus; old notes shortened (2026-12-14)
+
+Asked as "make it shorter and have different wording for every note … also
+change the ones that were generated already … take off Recommendations /
+Next Session Focus". Those two parts were the same generic lines on almost
+every note.
+
+- **Generated BT notes no longer have them.** `generate-note` writes neither
+  field. The editor shows the two boxes on a BT note only when the note
+  already holds text somebody typed (BCBA notes keep Recommendations).
+- **`src/lib/btNoteContent.ts`** is the one renderer (`renderBtNoteContent`,
+  facts in, text out), used by the route. It also holds
+  `parseLegacyBtNote()` — reads an OLD long note (Jul – Oct 22: GOALS
+  ADDRESSED / PROGRESS / BEHAVIORAL OBSERVATIONS) back into facts, refusing
+  any note with a line the generator never wrote — and
+  `isGeneratedRecOrNextText()`, which recognises every line any generator
+  version wrote in the two fields. Tests: `btNoteContent.test.ts`.
+- More wording options were added to `btNoteVoice.ts` (openings 7, data
+  sentences 6, behavior 4 + 4). This re-rolls the wording of a note only when
+  it is generated again; stored notes do not change by themselves.
+- **Applied to production 2026-12-14** with `scripts/shortenOldBtNotes.ts`
+  (dry run by default, `--apply`; run with `npx tsx` from `smart-steps/`):
+  old long notes rewritten in the short layout from their OWN text (no number
+  comes from today's database), and the two fields cleared wherever every
+  line was generator-written. The before-values of every changed note are in
+  `/root/bt-notes-before-*.json` on the server. 42 old notes were left in the
+  long layout because somebody had typed into them (session times, "The
+  session lasted …"); their two fields were still cleared. The therapist
+  observation (`btObservation`) is a separate field and was not touched.
+
 ## Tracker session notes show date, timing and provider (2026-08-19)
 
 A note typed by hand carries its own `serviceDate` / `timeIn` / `timeOut` /

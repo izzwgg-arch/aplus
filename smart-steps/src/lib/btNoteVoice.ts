@@ -66,6 +66,9 @@ export function openingSentence(seed: number, f: OpeningFacts): string {
     `${p} ran a ${m} session with ${c} on ${d}.`,
     `On ${d}, ${c} took part in a ${m} session with ${p}.`,
     `${c} was seen for a ${m} session on ${d}; the service was provided by ${p}.`,
+    `${p} worked with ${c} in a ${m} session on ${d}.`,
+    `${c} had a ${m} session with ${p} on ${d}.`,
+    `A ${m} session was held on ${d}, with ${p} working with ${c}.`,
   ]);
 }
 
@@ -83,6 +86,8 @@ export function dataSentence(seed: number, f: DataFacts): string {
     `Data was taken on ${goals} over ${trials}, averaging ${p}%.`,
     `Across ${goals}, ${trials} ${wereWas} recorded at ${p}% overall accuracy.`,
     `${trials} ${wereWas} run across ${goals} for an overall accuracy of ${p}%.`,
+    `Overall accuracy was ${p}% over ${trials} on ${goals}.`,
+    `${goals} ${g !== 1 ? "were" : "was"} targeted with ${trials}; overall accuracy ${p}%.`,
   ]);
 }
 
@@ -111,6 +116,7 @@ export function behaviorSentence(seed: number, counts: string, abcCount: number)
     `Behavior events: ${counts}.${abc} BIP procedures implemented as written.`,
     `Recorded this session: ${counts}.${abc} The behavior plan was followed as written.`,
     `${counts} recorded.${abc} BIP procedures were implemented as written.`,
+    `Behaviors recorded: ${counts}.${abc} The BIP was followed as written.`,
   ]);
 }
 
@@ -119,5 +125,6 @@ export function noBehaviorSentence(seed: number, clientName: string): string {
     `No target behaviors observed. ${clientName} participated appropriately throughout.`,
     `No target behaviors were recorded; ${clientName} engaged appropriately for the session.`,
     `${clientName} participated appropriately and no target behaviors were observed.`,
+    `No target behaviors occurred; ${clientName} stayed engaged throughout.`,
   ]);
 }
