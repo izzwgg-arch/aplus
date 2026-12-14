@@ -2798,6 +2798,35 @@ Seen in passing, NOT changed: `ParentTrainingGoalsTab.tsx` fetches
 admits users with a ClientAssignment), so that tab likely cannot load in
 production.
 
+## Tracker Reports → Progress report is PER GOAL (2026-12-14)
+
+Asked as "the reports only show how many trials; I want trials per goal and
+where each goal is up to". The Progress report on the sidebar Reports page used
+to show three numbers (total trials, correct, %) and its CSV was the raw trial
+list, capped at 500 rows.
+
+- `GET /api/reports?type=progress&clientId=…` now returns `goals` — one row per
+  goal of the child, grouped Category → Skill Area: trials, correct / prompted /
+  incorrect / no response, % correct, sessions, last session's %, last-3
+  average, trend (last sessions vs first ones, ±10 points), the goal's stage
+  (New / Baseline / In Treatment / Mastered…), and a plain "where it's up to"
+  line ("Close to mastery — 2 of 3 sessions at 80%+", "Meets mastery … ready
+  to mark mastered", "In Treatment — 45% last session (goal 80%)",
+  "Mastered Nov 20, 2026", "No data this period"). Active goals with no trials
+  in the period are listed too; removed goals only if they had data.
+  Export CSV for Progress is now that table. No row cap.
+- Built by `src/lib/goalProgressReport.ts` (pure; tests in
+  `goalProgressReport.test.ts`). % correct = independent correct ÷ trials (the
+  assessment generator's rule); SKIP is not a trial. Mastery uses the goal's
+  own `masteryRule` (`thresholdPct` or `percentage`, `consecutiveSessions`),
+  default 80% for 3 sessions. It only DESCRIBES — nothing changes a goal's
+  phase.
+- The report's date range is now whole CLINIC days (`clinicDayStart()` /
+  `nextDayKey()` in `clinicTime.ts`): `new Date("YYYY-MM-DD")` was midnight
+  UTC, so the end day's sessions (and the evening before the start day) were
+  cut off. Trial / behavior CSV dates are the clinic day too, and the
+  session-summary trial cap went from 500 to 20,000.
+
 ## Tracker Goal Library = every goal, suggested while typing (2026-12-09)
 
 Asked as "I want all the goals stored, so when I start to type a goal for a
