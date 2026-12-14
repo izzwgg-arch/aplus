@@ -2615,6 +2615,11 @@ the same answers). Most likely the Meshimer filter on that PC, as in the
 (Management `6b506cd`). Encoding the answers so the filter cannot read them was
 refused by the safety classifier as getting around the clinic's own filter: the
 fix belongs in Meshimer, and is the clinic's decision.
+**Confirmed 2026-12-14**: after `6b506cd` went live the page showed
+`200, text/html` "Meshimer - Access Restricted … Block Reason: You may request
+access to this site by submitting the form below" on the uploader's PC (with a
+Meshimer user number). Not a Smart Steps bug. Fix is on Meshimer's side
+(allow the site, including its answers), or upload from a PC without Meshimer.
 
 **Supervision counts ONCE even when both enter it (2026-12-10, user's rule).**
 The BCBA and the therapist each write the same supervision hour on their own
