@@ -3026,6 +3026,21 @@ Appointments can now recur daily in addition to the existing weekly and monthly 
 
 Clinics can now schedule daily recurring appointments for things like standing room uses or repeated brief services. The same recurrence rules apply: the system checks for provider conflicts and skips any conflicting slots.
 
+**Daily never worked until the database allowed it (found 2026-12-15).** The
+2026-11-23 change added DAILY to the dropdown and the service code but not to
+the `RecurrenceType` enum, in neither `schema.prisma` nor the database, so every
+daily booking failed with `Invalid value for argument recurrenceType. Expected
+RecurrenceType`. Fixed by migration `20261215000000_daily_recurrence`
+(`ALTER TYPE ... ADD VALUE IF NOT EXISTS`). **A new enum option needs the schema,
+a migration AND `prisma generate` + restart on the server**, not just code.
+
+- Never run a bare `npx prisma` on this PC: the CLI is not installed here, so
+  npx downloads Prisma 8, which is incompatible. Use `npx prisma@6.19.2`.
+- **When deploying this, do NOT copy the repo's `schema.prisma` over the
+  server's.** As of 2026-12-15 the repo also holds the transportation-invoice
+  change (`b6a27c6`, migration `20261210000000_add_transportation_invoice_link`),
+  which is NOT live. Add only the `DAILY` line and this one migration folder.
+
 ## Tracker goal hierarchy — what the tables MEAN (restored 2026-11-17)
 
 **The `ParentGoal` model IS the skill area.** Its name is misleading; it has

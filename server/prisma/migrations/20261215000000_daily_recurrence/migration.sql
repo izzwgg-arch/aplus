@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "RecurrenceType" ADD VALUE IF NOT EXISTS 'DAILY' BEFORE 'WEEKLY';
