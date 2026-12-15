@@ -3036,10 +3036,13 @@ a migration AND `prisma generate` + restart on the server**, not just code.
 
 - Never run a bare `npx prisma` on this PC: the CLI is not installed here, so
   npx downloads Prisma 8, which is incompatible. Use `npx prisma@6.19.2`.
-- **When deploying this, do NOT copy the repo's `schema.prisma` over the
-  server's.** As of 2026-12-15 the repo also holds the transportation-invoice
-  change (`b6a27c6`, migration `20261210000000_add_transportation_invoice_link`),
-  which is NOT live. Add only the `DAILY` line and this one migration folder.
+- **Live since 2026-12-15** (backup, including a dump of `aplus_sched`:
+  `/root/deploy-backups/20261215_*_aba_daily/`). Checked with a daily booking in
+  a rolled-back transaction on the live database.
+- **Do NOT copy the repo's `schema.prisma` over the server's.** The repo also
+  holds the transportation-invoice change (`b6a27c6`, migration
+  `20261210000000_add_transportation_invoice_link`), which is NOT live. Only the
+  `DAILY` line and its migration folder were added on the server.
 
 ## Tracker goal hierarchy — what the tables MEAN (restored 2026-11-17)
 
