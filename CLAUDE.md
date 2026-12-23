@@ -1694,6 +1694,18 @@ ssh session with `base64 -w0 file | ssh … 'base64 -d > target'`.
   `durationMinutes` to 60 instead of the appointment's own length. Nothing in
   the client calls it, so it was left alone.
 
+**AIT is 30 minutes, billed $1,800 once per 10-day program (2026-12-23).**
+The user's rule. The office invoices only each client's FIRST AIT visit, at
+$1,800, and none of the other nine. The app charges by the hour
+(`durationMinutes / 60 x rate`, from the appointment's own `effectiveRate`
+snapshot), so the AIT service was set to `durationMinutes` 30 and
+`standardRate` **3600 per hour**: a 30-minute visit then invoices $1,800,
+exactly as before. Every AIT visit shows $1,800, so keep invoicing only the
+first. Changed in the prod DB, no code. The 8 booked AIT visits Dec 22-31 were
+shortened from 60 to 30 min, and they and one unbilled first visit were moved
+to the 3600 rate snapshot. Backup: `/root/deploy-backups/20261223_*_ait_30min/`.
+Do not "fix" the $3,600 rate back to $1,800.
+
 ## Tracker sessions record SUPERVISION, and DSU notes require it (2026-08-27)
 
 A direct-supervision note documents supervision that actually happened. Before
