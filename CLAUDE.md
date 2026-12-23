@@ -2483,6 +2483,31 @@ the real goal once someone with permission enters it.
 Whether RBTs SHOULD be allowed to create goals is a role decision, not a bug;
 they are not (by `SYSTEM_ROLES`), so a BT asks a BCBA/admin.
 
+## Tracker: a client created by an assigned-only user is auto-assigned to them (fixed 2026-12-23)
+
+Reported as "a client doesn't save in the system". He DID save — twice. The
+creator was an RBT: RBT holds `smartsteps.clients.create` (kept deliberately,
+see the 2026-11-18 permission audit) but `smartsteps.clients.view` only at
+`.assigned` scope. `POST /api/clients` created the client (201) with NO
+`ClientAssignment`, so the app's redirect to the new client's page answered
+403 and the client list left the child out — to the creator it read as "the
+save failed", and re-entering made a duplicate. The nginx tell: a 201 POST
+immediately followed by 403s on `GET /api/clients/<newId>`, and
+`PERMISSION_DENIED` rows in `AuditEntry`.
+
+`POST /api/clients` now checks `hasAllScope(user.id, "smartsteps.clients.view")`
+after creating; without it, the new client is upserted into `ClientAssignment`
+for the creator (role = the creator's own `User.role`, audit
+`CLIENT_ASSIGNMENT_CREATED` with a reason). A failure of that assignment is
+logged but never fails the request — the client IS saved, and a "failed"
+answer would cause the duplicate re-entry this prevents. Admins/BCBAs hold
+`.all` and are unchanged.
+
+Prod cleanup the same day: the duplicate client row (created 3 min after the
+first, zero sessions/goals/notes) was archived (`isArchived: true`,
+reversible), and the two clients the RBT had entered that day were assigned to
+her in `ClientAssignment` so they appear on her screen.
+
 ## Tracker dashboard — assigned-only staff see only THEIR clients (2026-11-25)
 
 The user reported that staff assigned to one kid could see which OTHER kids'

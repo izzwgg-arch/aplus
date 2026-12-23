@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { accessibleClientIds, requirePermissionResponse } from "@/lib/permissions";
+import { accessibleClientIds, hasAllScope, requirePermissionResponse } from "@/lib/permissions";
 import { parseDob, DOB_ERROR } from "@/lib/dob";
+import { auditLog } from "@/lib/auditLogger";
 import { prisma } from "@/lib/db";
 
 export async function GET(req: Request) {
@@ -103,6 +104,29 @@ export async function POST(req: Request) {
         intakeNotes: intakeNotes?.trim() || null,
       },
     });
+
+    // A creator whose clients.view is assigned-only (e.g. an RBT, which may
+    // hold clients.create) would otherwise save a client they cannot see or
+    // open: the redirect to the new client 403s and the list leaves it out,
+    // so it reads as "the save failed" and gets re-entered as a duplicate.
+    // Assign the new client to them so what they saved is in front of them.
+    if (!(await hasAllScope(user.id, "smartsteps.clients.view"))) {
+      try {
+        const creator = await prisma.user.findUnique({ where: { id: user.id }, select: { role: true } });
+        const assignment = await prisma.clientAssignment.upsert({
+          where: { clientId_userId: { clientId: client.id, userId: user.id } },
+          update: {},
+          create: { clientId: client.id, userId: user.id, role: creator?.role ?? "RBT" },
+        });
+        await auditLog(user.id, "CLIENT_ASSIGNMENT_CREATED", "ClientAssignment", assignment.id, {
+          clientId: client.id, userId: user.id, role: creator?.role ?? "RBT", reason: "auto-assigned to creator on client create",
+        });
+      } catch (assignErr) {
+        // The client IS saved; failing the request here would read as "not
+        // saved" and cause the duplicate re-entry this exists to prevent.
+        console.error("POST /api/clients: auto-assign creator failed:", assignErr);
+      }
+    }
 
     return NextResponse.json(client, { status: 201 });
   } catch (err) {
