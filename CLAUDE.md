@@ -1173,6 +1173,31 @@ set the password but sent nothing. The user wanted both at once.
   password (the modal opens on "A+ Center SSO" for them because they have no
   password yet).
 
+## Tracker staff "Role" dropdown changes the LABEL only (2026-12-23)
+
+Reported as "I switched Faigy Greenwald to admin and she can't see a client's
+file". The Edit Staff modal sends `role` (the legacy display label) and never
+`appRoleId` — real permissions resolve from `User.appRoleId` -> `AppRole`
+(see `src/lib/permissions.ts`), and the only UI that changes THAT is
+**Settings → Permissions**, reassigning the user between roles (which also
+writes a `USER_ROLE_ASSIGNED` audit entry). In this case not even the label
+had been saved: she was still RBT both ways, with zero role-change audits.
+This is the same label-vs-permissions split as the 2026-11-18 Libby
+Weinstock entry, from the other direction.
+
+- Faigy Greenwald was moved to the ADMIN AppRole (and the label set to match)
+  directly in the prod DB on 2026-12-23 at the user's request — the same
+  write the Settings → Permissions reassign performs. No audit entry, since
+  no app user performed it.
+- The rest of the incident was the already-documented creator-can't-see-new-
+  client bug (fixed in `e385052`, cleanup same day): she created the client
+  at 11:52 AM, couldn't open him, re-entered him (duplicate, archived), and
+  had access from 2:15 PM once assigned. Her remaining 403s were
+  `smartsteps.programs.create` — an RBT adding a goal category — which the
+  admin role now grants.
+- When a "switched someone's role" report comes in, check `User.appRoleId`
+  and the `USER_ROLE_ASSIGNED` audit, not the staff card's label.
+
 ## A+ Scheduling users — admin can set the password (2026-11-24)
 
 The Scheduling Users page (`client/src/pages/aplus/UsersPage.jsx`,
