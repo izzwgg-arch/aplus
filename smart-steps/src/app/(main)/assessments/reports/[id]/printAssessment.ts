@@ -666,16 +666,40 @@ export function printAssessmentReport(
     source.remove();
   }
 
-  const images = Array.from(win.document.images);
-  Promise.all(images.map((img) => {
-    if (img.complete) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      img.onload = () => resolve();
-      img.onerror = () => resolve();
-    });
-  })).then(() => {
+  // Wait for every image in the print window. The letterhead strip, watermark
+  // and bottom band are only created DURING pagination (one set per page), so
+  // they must be waited for AFTER paginating — before 2026-12-23 the print
+  // dialog opened 100 ms later regardless, and a browser that had not cached
+  // the PNGs yet saved the PDF with no letterhead at all.
+  const waitForImages = () => Promise.all(Array.from(win.document.images).map((img) => {
+    const loaded = img.complete
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          img.addEventListener("load", () => resolve(), { once: true });
+          img.addEventListener("error", () => resolve(), { once: true });
+        });
+    // decode() makes sure the picture is ready to paint, not just downloaded.
+    return loaded.then(() => (img.decode ? img.decode().catch(() => {}) : undefined));
+  }));
+  const timeout = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  // Start the letterhead downloads straight away so they overlap the layout work.
+  [LETTERHEAD_TOP_SRC, LETTERHEAD_WATERMARK_SRC, LETTERHEAD_BOTTOM_SRC].forEach((src) => {
+    const pre = win.document.createElement("img");
+    pre.src = src;
+  });
+
+  waitForImages().then(() => {
     paginatePrintDocument(win.document);
+    // Never hang forever on a slow connection: print after 15 s regardless.
+    return Promise.race([waitForImages(), timeout(15000)]);
+  }).then(() => {
+    const missing = Array.from(win.document.images)
+      .filter((img) => /\/letterhead\//.test(img.src) && img.naturalWidth === 0);
+    if (missing.length > 0) {
+      onError?.("The letterhead pictures could not be loaded, so the PDF may print without them. Check the internet connection (or the web filter) and try again.");
+    }
     win.focus();
-    setTimeout(() => { win.print(); }, 100);
+    setTimeout(() => { win.print(); }, 150);
   });
 }

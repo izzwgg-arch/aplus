@@ -283,6 +283,15 @@ Gavriel Schiff-Weiss initial assessment). Key rules, all implemented in
   fill-in header block on page 1 (values read from the provider-info section's
   label/value table — keep those labels stable), numbered sections, and
   row-level table splitting across pages (nothing is clipped).
+- **Print waits for the letterhead pictures** (fixed 2026-12-23). Reported as
+  "when I download the assessments the letterhead doesn't come up". The
+  letterhead strip, watermark and bottom band are `<img>`s created DURING
+  pagination, one set per page, but the image wait ran BEFORE pagination (on
+  a document with no images yet) and the print dialog opened 100 ms later — so
+  a browser that had not cached the PNGs saved the PDF without them. The PNGs
+  are preloaded as the window opens, pagination happens, then every image is
+  awaited (load + `decode()`, 15 s cap) before `print()`; if a letterhead
+  picture still failed (offline, web filter) the editor says so.
 - **The Behavior Intervention Plan always STARTS ON ITS OWN PAGE** when printed
   (2026-09-07). It is a standalone clinical attachment that gets detached,
   signed and filed separately, so it must not begin halfway down a page.
