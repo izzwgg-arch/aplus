@@ -1,8 +1,47 @@
 import crypto from "crypto";
-import { addDays, addMonths, addWeeks } from "date-fns";
+import { addMonths, addWeeks } from "date-fns";
 import { prisma } from "../../../config/prisma.js";
 import { resolveAppointmentPricing } from "../../pricing/pricingResolverService.js";
 import { reconcileReminderJobsForAppointment } from "../../reminders/reminderReconcileService.js";
+import { getOrCreateClinicSettings } from "../../settingsService.js";
+
+const SUN_THU = new Set([0, 1, 2, 3, 4]);
+
+function wallClock(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit"
+  }).formatToParts(date);
+  return Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
+}
+
+// The instant at which the clinic's clock shows this date and time (DST-safe).
+function fromWallClock({ year, month, day, hour, minute, second }, timeZone) {
+  const target = Date.UTC(year, month - 1, day, hour, minute, second);
+  let guess = target;
+  for (let i = 0; i < 2; i += 1) {
+    const w = wallClock(new Date(guess), timeZone);
+    guess += target - Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+  }
+  return new Date(guess);
+}
+
+function clinicWeekday(date, timeZone) {
+  const w = wallClock(date, timeZone);
+  return new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay();
+}
+
+// The server runs on Berlin time, so days are stepped on the clinic's clock, not the server's.
+function dailyStarts(startsAt, total, timeZone, sunThuOnly) {
+  const w = wallClock(startsAt, timeZone);
+  const starts = [];
+  for (let offset = 1; starts.length < total - 1 && offset < 1000; offset += 1) {
+    const day = new Date(Date.UTC(w.year, w.month - 1, w.day + offset));
+    if (sunThuOnly && !SUN_THU.has(day.getUTCDay())) continue;
+    starts.push(fromWallClock({ ...w, year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate() }, timeZone));
+  }
+  return starts;
+}
 
 export async function hasProviderConflict({ startsAt, endsAt, providerId, ignoreId }) {
   // No provider → no conflict possible
@@ -86,6 +125,16 @@ export async function createAppointment(payload) {
     throw error;
   }
 
+  const sunThuOnly = payload.recurrenceType === "DAILY" && payload.recurrenceDays === "SUN_THU";
+  const timeZone = payload.recurrenceType === "DAILY"
+    ? (await getOrCreateClinicSettings())?.timezone || "America/New_York"
+    : null;
+  if (sunThuOnly && !SUN_THU.has(clinicWeekday(startsAt, timeZone))) {
+    const error = new Error("A Sunday–Thursday series has to start on a Sunday to Thursday.");
+    error.status = 400;
+    throw error;
+  }
+
   const recurrenceGroupId = payload.recurrenceType && payload.recurrenceType !== "NONE" ? crypto.randomUUID() : null;
   const base = await prisma.appointment.create({
     data: {
@@ -111,15 +160,15 @@ export async function createAppointment(payload) {
   const created = [base];
   if (payload.recurrenceType === "DAILY" || payload.recurrenceType === "WEEKLY" || payload.recurrenceType === "MONTHLY") {
     const total = Number(payload.recurrenceCount || 4);
-    for (let i = 1; i < total; i += 1) {
-      let nextStart;
-      if (payload.recurrenceType === "DAILY") {
-        nextStart = addDays(startsAt, i);
-      } else if (payload.recurrenceType === "WEEKLY") {
-        nextStart = addWeeks(startsAt, i);
-      } else {
-        nextStart = addMonths(startsAt, i);
+    const nextStarts = [];
+    if (payload.recurrenceType === "DAILY") {
+      nextStarts.push(...dailyStarts(startsAt, total, timeZone, sunThuOnly));
+    } else {
+      for (let i = 1; i < total; i += 1) {
+        nextStarts.push(payload.recurrenceType === "WEEKLY" ? addWeeks(startsAt, i) : addMonths(startsAt, i));
       }
+    }
+    for (const nextStart of nextStarts) {
       const nextEnd = new Date(nextStart.getTime() + durationMinutes * 60000);
       if (await hasProviderConflict({ startsAt: nextStart, endsAt: nextEnd, providerId })) continue;
       const child = await prisma.appointment.create({
