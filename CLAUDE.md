@@ -111,6 +111,21 @@ Server layout (verified 2026-08-13):
   (The dead `smartsteps-abapc` nginx site was removed 2026-08-13; backup in
   `/root/nginx-backup`.)
 
+### Database password (changed 2026-12-24)
+
+The old one had been committed here, so it was replaced. **Never write it in a
+file in this repo**: setup scripts read `ABA_DB_PASSWORD`, seeds `DATABASE_URL`.
+
+- It lives on the server in `/opt/aba/.env`, `/opt/aba/server/.env`, and in the
+  Tracker's `.env.local` and `ecosystem.config.js` (not in git).
+- The Tracker has TWO connections, `DATABASE_URL` and
+  `SCHEDULING_DATABASE_URL`, and PM2 keeps its own copy of both. After a change,
+  restart with both exported and `--update-env`, then `pm2 save`.
+- The frozen rollback copy in `/var/www/aplus` still has the OLD password. Update
+  its `.env.local` before ever using the rollback.
+
+**No client names, real or sample reports, or birth dates in this repo.**
+
 ## Rule 3: Git — commit and push after EVERY task
 
 - **Repository:** `https://github.com/izzwgg-arch/aplus.git`, branch `main`.
@@ -170,7 +185,7 @@ created with `phase: "NEW"` (`POST /api/targets`, goals-page target form),
 nothing bulk-promotes them, and the NEW -> ACQUISITION promotion only fires
 when a BT logs the first trial — which requires the target to be visible. Net
 effect: a BT assigned to a client whose goals were all still NEW saw an empty
-goals list (reported for client Risi Weiss; 155 of 269 prod targets were NEW).
+goals list (reported for one client; 155 of 269 prod targets were NEW).
 
 `smart-steps/src/lib/targetVisibility.ts` is now the single source of truth:
 restricted viewers see NEW / BASELINE / ACQUISITION / MAINTENANCE /
@@ -197,7 +212,7 @@ Goals & Targets tab shows all phases as intended.
 ## Tracker assessment reports — classic letterhead layout (2026-08-17)
 
 Report generation follows the approved Smart Steps assessment document (sample:
-Gavriel Schiff-Weiss initial assessment). Key rules, all implemented in
+an approved initial assessment). Key rules, all implemented in
 `smart-steps/src/lib/reportGenerationUtils.ts` (builders) and
 `smart-steps/src/app/(main)/assessments/reports/[id]/printAssessment.ts` (print):
 
@@ -1534,7 +1549,7 @@ identically and had to be rewritten by hand.
 
 ## Tracker Goals & Targets tab — server hierarchy wins over the local cache (fixed 2026-08-27)
 
-Reported as "I can't see Shlomo Schiff's goals". The goals were never missing:
+Reported as "I can't see a client's goals". The goals were never missing:
 the client has 13 ACTIVE skill areas across 5 categories and ~51 targets, and
 `GET /api/clients/[clientId]/goals` returned all 13 to every ADMIN/BCBA account
 and 12 to the assigned RBTs (the 13th is a duplicate empty "Receptive Language"
@@ -1569,7 +1584,7 @@ write one client's hierarchy into another's.
 
 **Follow-up (same day): a goal hidden by a FAILED delete stayed hidden.** Leah
 Fulop (ADMIN, `.all` on every scope, so never phase-filtered) still could not see
-*some* of Shlomo Schiff's goals. Two more local-cache divergences, both of which
+*some* of that client's goals. Two more local-cache divergences, both of which
 hide a goal in ONE browser while every other user keeps seeing it:
 
 - **`deleteGoal()` in ProgramsTab never read the DELETE response.** It set
@@ -1812,7 +1827,7 @@ their note.
 
 `SessionsTab`'s query used to `return []` on any failure, so a blocked,
 refused or logged-out request rendered "No sessions recorded yet" — reported as
-"Risi Weiss has no sessions" on one PC while the server log showed the same
+"this client has no sessions" on one PC while the server log showed the same
 login getting all 50 elsewhere. The query now THROWS a plain-English reason
 (never reached the server / login expired / no access / HTTP status / not a
 session list) and the tab shows "Sessions could not be loaded" with that reason
@@ -1878,7 +1893,7 @@ confirmed; the fix makes the next occurrence visible and self-reporting:
 - **Server (`server/src/services/clientSearch.js`)**: every whitespace-separated
   word must match somewhere (AND across words, OR across fullName / firstName /
   lastName / email / insurance / the three phone fields). `fullName` is stored
-  "Last First", so "Libby Schiff" used to find nothing. A digits word is also
+  "Last First", so "Jane Sample" used to find nothing. A digits word is also
   matched against the phone fields with formatting stripped (raw
   `regexp_replace` id lookup), so "7185551234" finds "(718) 555-1234".
 - **Clients page**: responses are sequence-numbered and a stale one is dropped
@@ -1974,7 +1989,7 @@ The client selection dropdown in the appointment modal now allows typing to
 search for clients by full name, first name, or last name, instead of scrolling
 through a plain `<select>` list. The new `SearchableClientSelect` component
 filters clients as you type, matching any word in the name (handles flexible
-name order like "Libby Schiff" or "Schiff Libby").
+name order like "Jane Sample" or "Sample Jane").
 
 - `client/src/components/common/SearchableClientSelect.jsx` — reusable
   component with a search input and filtered dropdown list.
@@ -2058,8 +2073,8 @@ overpayment feature had never actually run in production.
 
 ## A+ Scheduling QuickBooks — customer lookup matches names in ANY word order (fixed 2026-10-15)
 
-Reported for Shevy Zoldan: `Invalid Reference Id : Names element id 1407 not
-found`. The QB customer is "Shevy Zoldan"; the app stores "Zoldan Shevy".
+Reported for one client: `Invalid Reference Id : Names element id 1407 not
+found`. The QB customer is "First Last"; the app stores "Last First".
 `ensureQBCustomer()` queried QB for the app's exact name, found nothing,
 created a duplicate customer, and the invoice then referenced an id QB
 refused. It now tries the exact name, the REVERSED word order, then case
@@ -2126,7 +2141,7 @@ failed" to the error log — harmless, pre-existing, not changed.
 
 ## Tracker goals listed TWICE in session data entry (fixed 2026-10-20)
 
-Reported for client Libby Weiner: goals appeared twice when entering session
+Reported for one client: goals appeared twice when entering session
 data but only once in Goals & Targets. Her SERVER data is clean — 20 targets in
 the goal hierarchy, 0 program-direct, each returned exactly once — so the
 duplication was entirely in the persisted Zustand store (localStorage).
@@ -2183,7 +2198,7 @@ areas — may legitimately share wording; an orphan target with no parent is not
 scopable and is always created.
 
 **Follow-up (2026-10-21): identity de-duplication was not enough.** Doubles were
-still showing on Libby Weiner's file. Ruled out first: her server data is clean
+still showing on that client's file. Ruled out first: her server data is clean
 (20 targets, no duplicate wording even ignoring parents), the deployed bundle
 really does contain the fix, and `public/sw.js` is already v3 network-first for
 pages with cache-first only on hashed `_next/static/*`, so the browser was NOT
@@ -2259,10 +2274,10 @@ because of the drill-down bugs above, and typing it again:
 
 | Client | Goal | Ids |
 | --- | --- | --- |
-| Aron Wertzberger | "…select appropriate utensils…" | `cmt1r8vsi00ktkq004umjojh3`, `cmt1ra68r00kvkq00aqre2nas` |
-| Yisrol Zev Wallach | "…read a 3 word sentence…" | `cmtvvn5c1002qkqghkq3sye9g`, `cmtvvnfhd002skqghhpyosfhf` |
-| Yisrol Zev Wallach | "…use a betty crocker safely v/p" | `cmuctvs8f003okqgh5uub9m5g`, `cmuctw74s003qkqghk51unyi2` |
-| Yossi Brim | "…does not have to get aggressive…" | `cmpzssgq9003lkqejxsaokx6q`, `cmpzssshg003nkqejn8crp9o2` |
+| Client A | "…select appropriate utensils…" | `cmt1r8vsi00ktkq004umjojh3`, `cmt1ra68r00kvkq00aqre2nas` |
+| Client B | "…read a 3 word sentence…" | `cmtvvn5c1002qkqghkq3sye9g`, `cmtvvnfhd002skqghhpyosfhf` |
+| Client B | "…use a betty crocker safely v/p" | `cmuctvs8f003okqgh5uub9m5g`, `cmuctw74s003qkqghk51unyi2` |
+| Client C | "…does not have to get aggressive…" | `cmpzssgq9003lkqejxsaokx6q`, `cmpzssshg003nkqejn8crp9o2` |
 
 All eight rows have **zero trials, zero session links, zero annotations**, so
 either copy of each pair is removable without losing data. Left in place pending
@@ -2277,21 +2292,21 @@ a pair. Deactivated (`isActive: false`, the same soft delete the app's Delete
 Goal performs — the rows and any future history survive and clearing the flag
 restores them):
 
-- `cmt1ra68r00kvkq00aqre2nas` (Aron Wertzberger) — kept `cmt1r8vsi00ktkq004umjojh3`
-- `cmtvvnfhd002skqghhpyosfhf` (Yisrol Zev Wallach) — kept `cmtvvn5c1002qkqghkq3sye9g`
-- `cmuctw74s003qkqghk51unyi2` (Yisrol Zev Wallach) — kept `cmuctvs8f003okqgh5uub9m5g`
-- `cmpzssshg003nkqejn8crp9o2` (Yossi Brim) — kept `cmpzssgq9003lkqejxsaokx6q`
+- `cmt1ra68r00kvkq00aqre2nas` (Client A) — kept `cmt1r8vsi00ktkq004umjojh3`
+- `cmtvvnfhd002skqghhpyosfhf` (Client B) — kept `cmtvvn5c1002qkqghkq3sye9g`
+- `cmuctw74s003qkqghk51unyi2` (Client B) — kept `cmuctvs8f003okqgh5uub9m5g`
+- `cmpzssshg003nkqejn8crp9o2` (Client C) — kept `cmpzssgq9003lkqejxsaokx6q`
 
 A re-scan afterwards found zero duplicate groups clinic-wide (379 active / 18
 inactive targets). The duplicate test is scoped to the same parent, so the same
 wording under two different skill areas is not treated as a duplicate.
 
-**Izzy Weinstock's 3 program-direct targets are still outstanding** — no
+**Client D's 3 program-direct targets are still outstanding** — no
 decision taken, nothing changed.
 
-**Izzy Weinstock has 3 program-direct targets** (`parentGoalId` and `subGoalId`
+**Client D has 3 program-direct targets** (`parentGoalId` and `subGoalId`
 both null, attached straight to a `Program`): `gdfygfhgkh` (junk, 0 trials),
-"izzy will learn to follow a mand…" (4 trials), "will learn not to scream"
+"(client) will learn to follow a mand…" (4 trials), "will learn not to scream"
 (0 trials). `GET /api/clients/[id]/goals` does not return program-direct
 targets, so they never hydrate into the store and are **invisible in Goals &
 Targets**, while `GET /api/clients/[id]/targets` does return them, so they DO
@@ -3164,7 +3179,7 @@ migration scripts (plus `delinkParentGoalsFromTargets.mjs`) were removed from
 the repo so they cannot be re-run.
 
 After the restore, 362 of 388 active goals sit in Category > Skill Area. The
-rest predate all this: Izzy Weinstock's legacy program-direct/test goals
+rest predate all this: Client D's legacy program-direct/test goals
 (decision still pending) and 20 goals from July with no parent and no client
 at all, zero trials — left alone.
 

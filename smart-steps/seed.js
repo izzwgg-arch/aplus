@@ -1,6 +1,6 @@
 const { PrismaClient } = require("@prisma/client");
 const db = new PrismaClient({
-  datasources: { db: { url: "postgresql://aba_user:abapass123@localhost:5432/aba_db?schema=public" } }
+  datasources: { db: { url: process.env.DATABASE_URL } }
 });
 async function main() {
   const u = await db.user.upsert({

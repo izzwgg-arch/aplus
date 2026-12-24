@@ -22,7 +22,7 @@
  * server `ParentGoal` id, while hydration sets it to the LOCAL skill-area id.
  * The drill-down filters on the local id, so the extra copy matched no skill
  * area and dropped out of it — but the data-entry lists are flat and showed
- * both. (Reported for client Libby Weiner, whose server data has no duplicates
+ * both. (Reported for one client, whose server data has no duplicates
  * at all: 20 targets, each returned exactly once.)
  *
  * A row's identity is its SERVER id when it has one, so a locally-created row

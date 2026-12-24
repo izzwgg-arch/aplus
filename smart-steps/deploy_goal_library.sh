@@ -1,4 +1,5 @@
 #!/bin/bash
+: "${ABA_DB_PASSWORD:?Set ABA_DB_PASSWORD first. Never write it in this file.}"
 # ============================================================
 # SmartSteps Goal Library — Production Deploy Script
 # Run on the production server as: bash /tmp/deploy_goal_library.sh
@@ -7,7 +8,7 @@
 set -euo pipefail
 
 B=/var/www/aplus/aplus-center-scheduling/smart-steps
-DB_URL="postgresql://aba_user:abapass123@localhost:5432/aba_db?schema=public"
+DB_URL="postgresql://aba_user:${ABA_DB_PASSWORD}@localhost:5432/aba_db?schema=public"
 LOG=/tmp/deploy_goal_library.log
 BUNDLE=/tmp/deploy_goal_library.tar.gz
 SQL=/tmp/migration_goal_library.sql
@@ -45,7 +46,7 @@ echo "OK — bundle, SQL, and target directory all present"
 echo ""
 echo "--- [2/7] Running database migration ---"
 
-PGPASSWORD=abapass123 psql -h localhost -U aba_user -d aba_db -f "$SQL"
+PGPASSWORD=${ABA_DB_PASSWORD} psql -h localhost -U aba_user -d aba_db -f "$SQL"
 echo "OK — migration SQL executed"
 
 # ── 3. Verify schema changes ─────────────────────────────
@@ -53,7 +54,7 @@ echo ""
 echo "--- [3/7] Verifying schema changes ---"
 
 echo "  Checking TargetLibraryItem new columns..."
-NEW_COLS=$(PGPASSWORD=abapass123 psql -h localhost -U aba_user -d aba_db -tAc \
+NEW_COLS=$(PGPASSWORD=${ABA_DB_PASSWORD} psql -h localhost -U aba_user -d aba_db -tAc \
   "SELECT COUNT(*) FROM information_schema.columns
    WHERE table_name = 'TargetLibraryItem'
    AND column_name IN ('isActive','category','skillArea','domain','usageCount');")
@@ -65,7 +66,7 @@ fi
 echo "  OK — all 5 new columns present on TargetLibraryItem"
 
 echo "  Checking new tables..."
-NEW_TABLES=$(PGPASSWORD=abapass123 psql -h localhost -U aba_user -d aba_db -tAc \
+NEW_TABLES=$(PGPASSWORD=${ABA_DB_PASSWORD} psql -h localhost -U aba_user -d aba_db -tAc \
   "SELECT COUNT(*) FROM pg_tables
    WHERE tablename IN ('ParentGoalLibraryItem','GoalLibraryUsage','UserGoalFavorite');")
 
@@ -76,12 +77,12 @@ fi
 echo "  OK — all 3 new tables present"
 
 echo "  Confirming Target table NOT altered (row count smoke check)..."
-TARGET_COLS=$(PGPASSWORD=abapass123 psql -h localhost -U aba_user -d aba_db -tAc \
+TARGET_COLS=$(PGPASSWORD=${ABA_DB_PASSWORD} psql -h localhost -U aba_user -d aba_db -tAc \
   "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'Target';")
 echo "  Target table has $TARGET_COLS columns (no change expected)"
 
 echo "  Confirming ParentGoal table NOT altered..."
-PG_COLS=$(PGPASSWORD=abapass123 psql -h localhost -U aba_user -d aba_db -tAc \
+PG_COLS=$(PGPASSWORD=${ABA_DB_PASSWORD} psql -h localhost -U aba_user -d aba_db -tAc \
   "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'ParentGoal';")
 echo "  ParentGoal table has $PG_COLS columns (no change expected)"
 

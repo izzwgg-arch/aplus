@@ -33,7 +33,7 @@ export async function POST(req: Request) {
      * `POST /api/clients/[clientId]/goal-library-import` is idempotent.
      *
      * Four production clients had exact duplicate targets created 13-60 seconds
-     * apart (Aron Wertzberger, Yisrol Zev Wallach x2, Yossi Brim) — too slow for
+     * apart (four pairs) — too slow for
      * a double-click, and the signature of someone saving a goal, not seeing it
      * appear, and typing it again. The drill-down bugs that hid a freshly created
      * goal are fixed separately; this stops the re-entry from leaving a duplicate

@@ -384,7 +384,7 @@ def main():
     out.append("session notes but no provider timesheets, and July 2026 onward holds")
     out.append("nothing. That is why ten rows below report no line on either date.")
     out.append("")
-    out.append("One January workbook, for Mashy Mintz with Hilda Rachel Barlev, is a PDF")
+    out.append("One January workbook is a PDF")
     out.append("whose embedded font carries no character map, so it extracts as glyph")
     out.append("codes rather than text. I did not guess at it.")
     out.append("")

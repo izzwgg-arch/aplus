@@ -169,8 +169,8 @@ function TimesheetReconciliationPage() {
               placeholder={`{
   "entries": [
     {
-      "provider": "Avrohom Y Rolnitzky",
-      "child": "Aaron Wertzberger",
+      "provider": "Provider Name",
+      "child": "Child Name",
       "date": "sun 10/25/2026",
       "timeIn": "7:30 AM",
       "timeOut": "8:00 AM",

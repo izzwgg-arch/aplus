@@ -4,17 +4,23 @@ import * as dotenv from "dotenv";
 dotenv.config({ path: ".env.local" });
 const prisma = new PrismaClient();
 
+// Usage: node scripts/checkCorruptedTargets.mjs "<client name>"
+if (!process.argv[2]) {
+  console.error("Give a client name.");
+  process.exit(1);
+}
+
 async function check() {
   const usher = await prisma.client.findFirst({
-    where: { name: { contains: "Usher" } },
+    where: { name: { contains: process.argv[2] ?? "" } },
   });
 
   if (!usher) {
-    console.log("Usher not found");
+    console.log("Client not found");
     process.exit(0);
   }
 
-  console.log("Checking Usher Jakubowicz targets...\n");
+  console.log("Checking targets...\n");
 
   // Check targets linked to parentGoalId (wrong - should be programId)
   const corrupted = await prisma.target.findMany({

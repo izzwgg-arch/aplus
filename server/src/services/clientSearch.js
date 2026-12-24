@@ -5,7 +5,7 @@ import { prisma } from "../config/prisma.js";
  *
  * The old search was one `contains` on the whole query string, so it only
  * matched when the person typed the name exactly the way `fullName` stores it
- * ("Last First"): "Libby Schiff" found nothing, and a phone typed as digits
+ * ("Last First"): "Jane Sample" found nothing, and a phone typed as digits
  * never matched a number stored as "(718) 555-1234".
  *
  * Now every whitespace-separated word must match SOMEWHERE on the client
