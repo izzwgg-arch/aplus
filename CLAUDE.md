@@ -14,6 +14,9 @@
 - Pre-split state of both repos is preserved in branch `backup/pre-split-main`
   on each repo. Old layout had these apps under `aplus-center-scheduling/`.
 
+**Writing ABA goals, an evaluation report or assessment background?** Read
+`ABA_ASSESSMENT_HANDOFF.md` first. It holds no client information; keep it that way.
+
 ## Rule 0: Task lifecycle (mandatory, every task)
 
 **Start of every task:** read this file and any other relevant `.md` files in
