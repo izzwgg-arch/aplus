@@ -2649,6 +2649,20 @@ still at `8414378`); it went live together with this.
   edit-to-billed, rate suggestion, bad amount / bad date 400s, the clinic-wide
   list, all in the running app.
 
+**Expired authorizations are SHOWN by default (2026-12-28).** The clinic-wide
+Authorizations page opened on an "Active" filter that hid any authorization
+whose period had already ended — so a historical authorization vanished the
+moment it was saved, read as "it didn't save", and got entered again (three
+expired-period auths were entered twice, by two different staff). The default
+filter now hides only DEACTIVATED rows; expired ones stay listed with their
+gray "Expired" chip (labels: "Active & expired" / "All (incl. inactive)").
+Do not re-add an expired exclusion to the default view. The three duplicate
+copies were deactivated in the prod DB the same day (each pair: same auth #,
+period and codes, zero usage lines on the dropped copy; earliest kept; backup
+`/root/auth-duplicates-before-1798493144552.json`). Seen in passing: Faigy
+Greenwald's AppRole is RBT again despite the 2026-12-23 move to ADMIN (user
+told; her per-person authorizations switch is on, so her entry still works).
+
 **Hours, billing and payments come from the timesheet app (2026-12-08).**
 Asked as "do the hours from the smartstepsapp where we do all the timesheets
 and everything that was or wasn't paid ... take the info automatically". The

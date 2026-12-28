@@ -199,10 +199,10 @@ type Row = Authorization & { clientName: string; clientArchived: boolean };
 type StatusFilter = "active" | "attention" | "unbilled" | "all";
 
 const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
-  { id: "active", label: "Active" },
+  { id: "active", label: "Active & expired" },
   { id: "attention", label: "Needs attention" },
   { id: "unbilled", label: "Used, not billed" },
-  { id: "all", label: "All (incl. inactive & expired)" },
+  { id: "all", label: "All (incl. inactive)" },
 ];
 
 const ATTENTION_KEYS = new Set(["over", "used_up", "low", "ending", "expired_over"]);
@@ -328,8 +328,10 @@ export default function AuthorizationsPage() {
     const q = search.trim().toLowerCase();
     return withStatus
       .filter(({ auth: a, code: c, status }) => {
-        const live = a.isActive && !["expired", "expired_over"].includes(status.key);
-        if (statusFilter === "active" && !live) return false;
+        // An expired authorization stays visible (its chip says "Expired") —
+        // hiding it made freshly entered historical auths look unsaved, so
+        // staff entered them again. Only deactivated ones leave this view.
+        if (statusFilter === "active" && !a.isActive) return false;
         if (statusFilter === "attention" && !(a.isActive && ATTENTION_KEYS.has(status.key))) return false;
         if (statusFilter === "unbilled" && !(c.unbilledHours > 0)) return false;
         if (code && c.cptCode !== code) return false;
