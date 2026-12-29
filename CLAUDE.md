@@ -1207,6 +1207,19 @@ Weinstock entry, from the other direction.
   directly in the prod DB on 2026-12-23 at the user's request — the same
   write the Settings → Permissions reassign performs. No audit entry, since
   no app user performed it.
+- **That change UNDID ITSELF at her next sign-in** (found 2026-12-29). She
+  signs in through A+ Center SSO as STAFF -> RBT, and `ensureUser()` re-syncs
+  role AND appRole from the token whenever the stored label differs from the
+  token's role AND `appRole.key === role` (which it reads as "auto-assigned").
+  Setting label and appRole BOTH to ADMIN matched that fingerprint exactly, so
+  the login sync put her back to RBT/RBT. **A hand-picked appRole survives
+  only while the label stays equal to the SSO role (or differs from the
+  appRole key)** — which is the state Settings → Permissions produces, since
+  it writes `appRoleId` and never the label. Redone that way on 2026-12-29:
+  appRole ADMIN, label left RBT (so her staff card still says RBT — correct,
+  per this entry's whole point). Backup:
+  `/root/faigy-role-before-1798558902089.json`. When promoting someone whose
+  SSO role is lower, never set the label to match the appRole.
 - The rest of the incident was the already-documented creator-can't-see-new-
   client bug (fixed in `e385052`, cleanup same day): she created the client
   at 11:52 AM, couldn't open him, re-entered him (duplicate, archived), and
@@ -2659,9 +2672,9 @@ gray "Expired" chip (labels: "Active & expired" / "All (incl. inactive)").
 Do not re-add an expired exclusion to the default view. The three duplicate
 copies were deactivated in the prod DB the same day (each pair: same auth #,
 period and codes, zero usage lines on the dropped copy; earliest kept; backup
-`/root/auth-duplicates-before-1798493144552.json`). Seen in passing: Faigy
-Greenwald's AppRole is RBT again despite the 2026-12-23 move to ADMIN (user
-told; her per-person authorizations switch is on, so her entry still works).
+`/root/auth-duplicates-before-1798493144552.json`). Faigy
+Greenwald's AppRole had gone back to RBT; cause and fix are in the 2026-12-23
+"Role dropdown changes the LABEL only" entry.
 
 **Hours, billing and payments come from the timesheet app (2026-12-08).**
 Asked as "do the hours from the smartstepsapp where we do all the timesheets
