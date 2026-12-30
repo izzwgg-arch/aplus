@@ -2003,7 +2003,8 @@ reset-password, invite-accept and change-password allow 30 FAILED attempts per
 with a throwaway express app on the server (express-rate-limit 7.5.1). The
 counters live in memory, so a restart also clears a lockout. **The server's
 `app.js` lacks the undeployed timesheet-reconciliation route; patch it, never
-copy the repo file over it.**
+copy the repo file over it.** Live since 2026-12-30 (backup
+`/root/deploy-backups/20261230_182349_aba_ratelimit/`).
 
 ### Client lists sort A–Z in JS, not in the database (2026-11-30)
 
