@@ -3175,6 +3175,7 @@ server's clock (can drift an hour across mismatched US/EU DST weeks).
 **The server's `AppointmentsPage.jsx` lacks the repo's `visibilitychange`
 refresh effect** (removed there by hand after the 2026-12-10 "G" crash); this
 change was applied to it as a patch. Diff before copying that file wholesale.
+Live since 2026-12-30 (backup `/root/deploy-backups/20261230_173726_aba_sunthu/`).
 
 ## Tracker goal hierarchy — what the tables MEAN (restored 2026-11-17)
 
