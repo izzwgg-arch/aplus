@@ -3160,6 +3160,22 @@ a migration AND `prisma generate` + restart on the server**, not just code.
   `20261210000000_add_transportation_invoice_link`), which is NOT live. Only the
   `DAILY` line and its migration folder were added on the server.
 
+**"Every day, Sun–Thu" series (2026-12-30, user request).** AIT runs 10 visits
+at the same time, Sunday to Thursday. The Recurrence dropdown has "Every day,
+Sun–Thu (skips Fri & Sat)", which sets the visit count to 10 (editable; the
+count includes the first visit). The client sends it as `recurrenceType: "DAILY"`
+plus `recurrenceDays: "SUN_THU"` — `SUN_THU` is NOT an enum value, never store
+it. `dailyStarts()` in `appointmentService.js` steps days on the CLINIC's clock
+(`ClinicSetting.timezone`), not the server's Berlin clock, so an evening visit
+keeps its weekday and the time stays put across a DST change. A series may not
+start on a Friday or Saturday (400, also checked in the form). Repeats that clash
+with the provider's other bookings are still skipped; the form now says
+"Booked N of 10 visits …" when that happens. WEEKLY / MONTHLY still step on the
+server's clock (can drift an hour across mismatched US/EU DST weeks).
+**The server's `AppointmentsPage.jsx` lacks the repo's `visibilitychange`
+refresh effect** (removed there by hand after the 2026-12-10 "G" crash); this
+change was applied to it as a patch. Diff before copying that file wholesale.
+
 ## Tracker goal hierarchy — what the tables MEAN (restored 2026-11-17)
 
 **The `ParentGoal` model IS the skill area.** Its name is misleading; it has

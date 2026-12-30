@@ -1046,6 +1046,9 @@ function AppointmentModal({ modal, onClose, onSaved, onDeleted, clients, service
     if (new Date(form.endsAt) <= new Date(form.startsAt)) {
       toast?.error("End time must be after start time."); return;
     }
+    if (!isEdit && form.recurrenceType === "SUN_THU" && [5, 6].includes(new Date(form.startsAt).getDay())) {
+      toast?.error("A Sunday–Thursday series has to start on a Sunday to Thursday."); return;
+    }
     setSaving(true);
     let effectiveClientId = form.clientId;
     let justCreatedClient = null;
@@ -1083,6 +1086,9 @@ function AppointmentModal({ modal, onClose, onSaved, onDeleted, clients, service
         endsAt:          endsAtISO,
         durationMinutes: durMin,
         recurrenceCount: Number(form.recurrenceCount),
+        // "SUN_THU" is a daily series that skips Friday and Saturday on the server.
+        recurrenceType: form.recurrenceType === "SUN_THU" ? "DAILY" : form.recurrenceType,
+        recurrenceDays: form.recurrenceType === "SUN_THU" ? "SUN_THU" : undefined,
         // Guard: only send status if it's a valid DB enum value; otherwise omit it
         // so the server falls back to the current status (avoids Prisma validation error).
         status: DB_VALID_STATUSES.has(form.status) ? form.status : undefined,
@@ -1106,7 +1112,13 @@ function AppointmentModal({ modal, onClose, onSaved, onDeleted, clients, service
         // Server returns an ARRAY (supports recurrence) — take the first element's real ID
         const firstAppt = Array.isArray(res.data) ? res.data[0] : res.data;
         savedId = firstAppt?.id ?? `opt-${Date.now()}`;
-        toast?.success("Created.");
+        const wanted = form.recurrenceType !== "NONE" ? Number(form.recurrenceCount) || 1 : 1;
+        const booked = Array.isArray(res.data) ? res.data.length : 1;
+        if (booked < wanted) {
+          toast?.error(`Booked ${booked} of ${wanted} visits. ${wanted - booked} skipped because the provider is already booked then.`);
+        } else {
+          toast?.success(wanted > 1 ? `Created ${booked} visits.` : "Created.");
+        }
       }
 
       // Build optimistic shape so the calendar re-renders immediately.
@@ -1389,9 +1401,14 @@ function AppointmentModal({ modal, onClose, onSaved, onDeleted, clients, service
                   </select>
                 </FieldLabel>
                 <FieldLabel label="Recurrence">
-                  <select className="saas-input w-full" value={form.recurrenceType} onChange={(e) => set("recurrenceType", e.target.value)}>
+                  <select className="saas-input w-full" value={form.recurrenceType} onChange={(e) => {
+                    const v = e.target.value;
+                    set("recurrenceType", v);
+                    if (v === "SUN_THU") set("recurrenceCount", 10);
+                  }}>
                     <option value="NONE">Does not repeat</option>
                     <option value="DAILY">Daily</option>
+                    <option value="SUN_THU">Every day, Sun–Thu (skips Fri &amp; Sat)</option>
                     <option value="WEEKLY">Weekly</option>
                     <option value="MONTHLY">Monthly</option>
                   </select>
@@ -1399,7 +1416,7 @@ function AppointmentModal({ modal, onClose, onSaved, onDeleted, clients, service
               </div>
 
               {form.recurrenceType !== "NONE" && (
-                <FieldLabel label="Repeat count">
+                <FieldLabel label="Number of visits (including the first)">
                   <input className="saas-input w-28" type="number" min="1" value={form.recurrenceCount}
                     onChange={(e) => set("recurrenceCount", e.target.value)} />
                 </FieldLabel>
