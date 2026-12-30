@@ -1986,7 +1986,8 @@ instead of reading "Client not found".
 **Calendar refresh on returning to the tab is back** (same day). The effect now
 sits AFTER `softRefresh` (declaring it above was the 2026-12-10 "G" crash; the
 server copy had it removed by hand) and runs at most once a minute, because
-`GET /api/appointments` is ~1.7 MB.
+`GET /api/appointments` is ~1.7 MB. Both deployed 2026-12-30, client-only (backup
+`/root/deploy-backups/20261230_180431_aba_clientpage/`).
 
 ### Client lists sort A–Z in JS, not in the database (2026-11-30)
 
@@ -3216,9 +3217,9 @@ start on a Friday or Saturday (400, also checked in the form). Repeats that clas
 with the provider's other bookings are still skipped; the form now says
 "Booked N of 10 visits …" when that happens. WEEKLY / MONTHLY still step on the
 server's clock (can drift an hour across mismatched US/EU DST weeks).
-**The server's `AppointmentsPage.jsx` lacks the repo's `visibilitychange`
-refresh effect** (removed there by hand after the 2026-12-10 "G" crash); this
-change was applied to it as a patch. Diff before copying that file wholesale.
+(The server's `AppointmentsPage.jsx` briefly lacked the `visibilitychange`
+refresh, removed there by hand after the 2026-12-10 "G" crash, so this change
+went on as a patch; since the later same-day deploy the file matches the repo.)
 Live since 2026-12-30 (backup `/root/deploy-backups/20261230_173726_aba_sunthu/`).
 
 ## Tracker goal hierarchy — what the tables MEAN (restored 2026-11-17)
