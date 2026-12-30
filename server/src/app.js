@@ -59,7 +59,17 @@ app.use(
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
-app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 500 }));
+// The whole office reaches us from ONE internet address, so these limits are per
+// office, not per person. 500 per 15 min for everything (page files and icon
+// included) locked the office out on 2026-12-30. Page files are no longer counted.
+const FIFTEEN_MIN = 15 * 60 * 1000;
+const tooMany = { error: "Too many requests from this location. Please wait a few minutes and try again." };
+// Sign-in / password: only FAILED attempts count, so guessing a password stays slow.
+const signInLimiter = rateLimit({ windowMs: FIFTEEN_MIN, max: 30, skipSuccessfulRequests: true, message: tooMany });
+app.use(["/api/auth/login", "/api/auth/reset-password", "/api/auth/invite/accept", "/api/auth/change-password"], signInLimiter);
+// Reset emails: every request counts, so nobody's inbox can be flooded.
+app.use("/api/auth/forgot-password", rateLimit({ windowMs: FIFTEEN_MIN, max: 20, message: tooMany }));
+app.use("/api", rateLimit({ windowMs: FIFTEEN_MIN, max: 6000, standardHeaders: true, legacyHeaders: false, message: tooMany }));
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

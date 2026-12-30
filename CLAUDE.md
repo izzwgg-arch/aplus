@@ -1989,6 +1989,22 @@ server copy had it removed by hand) and runs at most once a minute, because
 `GET /api/appointments` is ~1.7 MB. Both deployed 2026-12-30, client-only (backup
 `/root/deploy-backups/20261230_180431_aba_clientpage/`).
 
+### "Too many requests" locked the whole office out (fixed 2026-12-30)
+
+`app.js` had ONE limiter, `rateLimit({ windowMs: 15 min, max: 500 })`, on
+EVERYTHING — page files, `/assets`, even `/favicon.ico`. `trust proxy` is set,
+so it counts per real address, but the whole office reaches the server from ONE
+public address, so 500 was the office's shared budget. Normal use had grown to
+~400 per 15 min; crashing client pages plus repeated reloads (130 requests in
+one minute) pushed it over and every office PC got 429s for up to 15 minutes.
+Now: page files are not counted; `/api` allows 6000 per 15 min; sign-in,
+reset-password, invite-accept and change-password allow 30 FAILED attempts per
+15 min (`skipSuccessfulRequests`); forgot-password allows 20 requests. Checked
+with a throwaway express app on the server (express-rate-limit 7.5.1). The
+counters live in memory, so a restart also clears a lockout. **The server's
+`app.js` lacks the undeployed timesheet-reconciliation route; patch it, never
+copy the repo file over it.**
+
 ### Client lists sort A–Z in JS, not in the database (2026-11-30)
 
 Reported with the above as "it is not in alphabetical order". The database
