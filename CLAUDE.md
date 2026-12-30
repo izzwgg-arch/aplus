@@ -452,8 +452,18 @@ up to and the baseline". Three causes in `buildCurrentGoalsHtml`:
   else TBD (`chartStartDate()`); only ~40% of goals have an opened date.
 
 Reports are snapshots: an existing reassessment shows this after "Update from
-data" in the report editor (which overwrites edits in builder sections, after
-a confirm) or when a new report is generated.
+data" or when a new report is generated.
+
+**Any generated section can be refreshed ON ITS OWN** (same day; asked as "but
+then all the manually edited data will be lost"). Every section whose title
+maps to a builder (`detectSectionType(title).kind !== "passthrough"`) has its
+own "Update from data" button in the report editor; it rebuilds only that
+section, after a confirm, and leaves every other section as it is. It calls the
+same `POST /api/client-reports/[reportId]/regenerate` with body
+`{ sectionIds: [id] }` (no body = all builder sections, as before). Unsaved
+edits are saved first. Saving (`PUT .../sections`) deletes and RECREATES every
+section, so ids change on each save: `save()` returns the new list and the
+section is found again by position.
 
 ## Tracker assessment hours section shows CPT codes (2026-12-08)
 
