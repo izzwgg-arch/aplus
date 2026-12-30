@@ -32,12 +32,16 @@ function factFromHtml(html: string, label: string): string | undefined {
  *   sections (free-written by the BCBA) are never touched.
  * - Manual edits inside a BUILDER section are overwritten — the UI warns and
  *   confirms before calling this.
+ * - Body `{ sectionIds: [...] }` (optional) limits the rebuild to those
+ *   sections, so ONE section (e.g. the goal chart) can be refreshed without
+ *   touching edits made anywhere else in the report. No body = every builder
+ *   section, as before.
  * - The BCBA/provider identity and service period are recovered from the
  *   report's own provider-info fact table, so regeneration keeps the same
  *   provider block without asking again.
  */
 export async function POST(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ reportId: string }> },
 ) {
   const user = await requireSession();
@@ -45,6 +49,16 @@ export async function POST(
   const denied = await requirePermissionResponse(user.id, "smartsteps.reports.edit");
   if (denied) return denied;
   const { reportId } = await params;
+
+  let onlyIds: Set<string> | null = null;
+  try {
+    const body = await req.json();
+    if (Array.isArray(body?.sectionIds)) {
+      onlyIds = new Set(body.sectionIds.filter((x: unknown): x is string => typeof x === "string"));
+    }
+  } catch {
+    // no/invalid body: rebuild every builder section
+  }
 
   const report = await prisma.clientReport.findUnique({
     where: { id: reportId },
@@ -84,6 +98,7 @@ export async function POST(
   const generationDate = formatDate(new Date());
   const updates: { id: string; content: string }[] = [];
   for (const s of report.sections) {
+    if (onlyIds && !onlyIds.has(s.id)) continue;
     const generated = buildSectionContentForTitle(s.title, {
       ...generationData,
       provider,

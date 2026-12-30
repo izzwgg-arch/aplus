@@ -9,6 +9,7 @@ import RichTextEditor from "@/components/RichTextEditor";
 import AddGoalFromLibraryModal from "@/components/assessments/AddGoalFromLibraryModal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { goalTableKind, inferGoalTableKind, insertGoalRow, type GoalRow, type GoalTableKind } from "@/lib/reportGoalTables";
+import { detectSectionType } from "@/lib/reportGenerationUtils";
 import { printAssessmentReport } from "./printAssessment";
 
 type Section = { id: string; title: string; order: number; content: string };
@@ -89,8 +90,10 @@ export default function ClientReportEditorPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sections, titleVal, status, dirty]);
 
-  async function save() {
-    if (saving || !report) return;
+  /** Saves title, status and every section. Returns the stored sections (the
+   *  save recreates them, so their ids change), or null when it failed. */
+  async function save(): Promise<Section[] | null> {
+    if (saving || !report) return null;
     setSaving(true);
     try {
       await fetch(`/smart-steps/api/client-reports/${id}`, {
@@ -106,8 +109,10 @@ export default function ClientReportEditorPage() {
       setReport((p) => p ? { ...p, title: titleVal, status } : p);
       setSections(refreshed.sections);
       setDirty(false);
+      return refreshed.sections;
     } catch {
       toast.error("Could not save.");
+      return null;
     } finally {
       setSaving(false);
     }
@@ -120,26 +125,48 @@ export default function ClientReportEditorPage() {
 
   /** "Update from client data" — rebuilds every auto-generated section of this
    *  report from the client's CURRENT info, goals and trial data. */
-  async function regenerateFromClientData() {
+  async function regenerateFromClientData(only?: Section) {
     if (!report) return;
     const ok = confirm(
-      "Update this assessment from the client's current data?\n\n" +
-      "Sections generated from client info and goals (biopsychosocial, domain summaries, " +
-      "goal tables, behavior plan, …) will be rebuilt from what is in the system now. " +
-      "Any manual edits inside those sections will be replaced. " +
-      "Sections you wrote yourself are left untouched.",
+      only
+        ? `Update "${only.title}" from the client's current data?\n\n` +
+          "Only this section is rebuilt. Any manual edits inside THIS section will be replaced; " +
+          "every other section stays exactly as it is."
+        : "Update this assessment from the client's current data?\n\n" +
+          "Sections generated from client info and goals (biopsychosocial, domain summaries, " +
+          "goal tables, behavior plan, …) will be rebuilt from what is in the system now. " +
+          "Any manual edits inside those sections will be replaced. " +
+          "Sections you wrote yourself are left untouched.\n\n" +
+          "To keep your edits, use the \"Update from data\" button on a single section instead.",
     );
     if (!ok) return;
     setRegenerating(true);
     try {
-      const res = await fetch(`/smart-steps/api/client-reports/${id}/regenerate`, { method: "POST" });
+      // Unsaved edits are saved first, so the rebuild works on the stored report
+      // and nothing typed elsewhere is lost.
+      let current = sections;
+      if (dirty) {
+        const saved = await save();
+        if (!saved) { toast.error("Save your changes first, then try again."); return; }
+        current = saved;
+      }
+      const sectionIdx = only ? sections.findIndex((s) => s.id === only.id) : -1;
+      const targetId = only ? current[sectionIdx]?.id : undefined;
+      if (only && !targetId) throw new Error();
+      const res = await fetch(`/smart-steps/api/client-reports/${id}/regenerate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(targetId ? { sectionIds: [targetId] } : {}),
+      });
       if (!res.ok) throw new Error();
       const data: Report & { regeneratedSections?: number } = await res.json();
       setReport(data);
       setSections(data.sections);
       setDirty(false);
       toast.success(
-        `Updated ${data.regeneratedSections ?? "the"} section${data.regeneratedSections === 1 ? "" : "s"} from client data.`,
+        only
+          ? `Updated "${only.title}" from client data.`
+          : `Updated ${data.regeneratedSections ?? "the"} section${data.regeneratedSections === 1 ? "" : "s"} from client data.`,
       );
     } catch {
       toast.error("Could not update the assessment from client data.");
@@ -238,7 +265,7 @@ export default function ClientReportEditorPage() {
 
         <button
           type="button"
-          onClick={regenerateFromClientData}
+          onClick={() => regenerateFromClientData()}
           disabled={regenerating}
           className="flex items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-white/5 px-3 py-1.5 text-sm text-zinc-400 hover:text-[var(--foreground)] hover:bg-white/10 transition-colors disabled:opacity-40"
           title="Rebuild the auto-generated sections from the client's current info, goals and data"
@@ -318,6 +345,8 @@ export default function ClientReportEditorPage() {
               // can still be filed into a section named anything at all.
               const tableKind = goalTableKind(sec.title) ?? inferGoalTableKind(sec.content || "");
               const isGoalSection = tableKind !== null;
+              // Built from client data (not written by hand): can be refreshed on its own.
+              const isGenerated = detectSectionType(sec.title).kind !== "passthrough";
               return (
               <div
                 key={idx}
@@ -356,6 +385,18 @@ export default function ClientReportEditorPage() {
                     >
                       <BookOpen className="h-3 w-3" />
                       {tableKind === "parent_goals" ? "Add parent goal" : "Add goal"}
+                    </button>
+                  )}
+                  {isGenerated && (
+                    <button
+                      type="button"
+                      onClick={() => regenerateFromClientData(sec)}
+                      disabled={regenerating}
+                      className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--glass-border)] bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-zinc-400 transition-all hover:text-[var(--foreground)] hover:bg-white/10 disabled:opacity-40"
+                      title="Rebuild ONLY this section from the client's current goals and data. Other sections are not touched."
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Update from data
                     </button>
                   )}
                   <div className="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
