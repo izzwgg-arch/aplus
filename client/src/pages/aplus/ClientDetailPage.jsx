@@ -121,6 +121,24 @@ function InfoRow({ label, value, children }) {
   );
 }
 
+// What the browser received instead of a client record, in readable words.
+function describeBadAnswer(status, contentType, data) {
+  const kind = contentType ? String(contentType).split(";")[0] : "unknown type";
+  let text = "";
+  if (typeof data === "string") {
+    text = data
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 800);
+  }
+  const head = `Something other than the client record arrived (${status ?? "no status"}, ${kind}). `
+    + "The server sent the record normally, so a web filter on this computer may have replaced it.";
+  return text ? `${head}\n\nWhat this computer received:\n"${text}"` : head;
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 export default function ClientDetailPage() {
   const toast    = useToast();
@@ -134,11 +152,40 @@ export default function ClientDetailPage() {
   const [folderIds, setFolderIds] = useState(null);
   const [editOpen,  setEditOpen]  = useState(false);
 
+  const [loadError, setLoadError] = useState(null);
+
   const load = async () => {
     setIsLoading(true);
     try {
-      const { data } = await api.get(`/clients/${id}`);
-      setClient(data);
+      const res = await api.get(`/clients/${id}`);
+      const data = res.data;
+      // A web filter can swap the server's answer for its own page (the server
+      // logs a normal 200). Show what arrived instead of crashing on it.
+      if (!data || typeof data !== "object" || Array.isArray(data) || !data.id) {
+        setClient(null);
+        setLoadError(describeBadAnswer(res.status, res.headers?.["content-type"], data));
+        return;
+      }
+      const list = (v) => (Array.isArray(v) ? v : []);
+      setClient({
+        ...data,
+        appointments: list(data.appointments),
+        invoices: list(data.invoices),
+        payments: list(data.payments),
+        paymentMethodSnapshots: list(data.paymentMethodSnapshots),
+        assessments: list(data.assessments),
+        dataTrackingEntries: list(data.dataTrackingEntries),
+        documents: list(data.documents),
+      });
+      setLoadError(null);
+    } catch (err) {
+      setClient(null);
+      const status = err?.response?.status;
+      setLoadError(
+        status === 404 ? null
+          : status ? `The server answered ${status}${err.response.data?.error ? `: ${err.response.data.error}` : ""}.`
+          : "The request never reached the server (no internet connection, or something on this computer blocked it)."
+      );
     } finally {
       setIsLoading(false);
     }
@@ -154,7 +201,7 @@ export default function ClientDetailPage() {
   };
 
   useEffect(() => {
-    load().catch(() => toast?.error("Failed to load client details."));
+    load();
     loadFolderIds();
   }, [id]);
 
@@ -219,6 +266,14 @@ export default function ClientDetailPage() {
           {[1,2,3,4,5,6].map(i => <div key={i} className="h-12 animate-pulse rounded-lg bg-slate-100" />)}
         </div>
       </div>
+    </div>
+  );
+
+  if (!client && loadError) return (
+    <div className="rounded-2xl border border-rose-200 bg-white p-8 shadow-sm">
+      <p className="font-semibold text-rose-700">This client's details could not be loaded on this computer.</p>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{loadError}</p>
+      <button type="button" className="btn-primary mt-4" onClick={() => load()}>Try again</button>
     </div>
   );
 

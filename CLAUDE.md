@@ -1969,6 +1969,25 @@ every change (losing focus, scroll and open modals). The scroll save/restore
 effects in the same file still use path + query on purpose. Deployed
 2026-11-30 (client-only; backup `/root/aba-dist-backup-20261130-210217.tar.gz`).
 
+### Client page crash "reading 'map'" was a REPLACED answer, not bad data (2026-12-30)
+
+One staff PC crashed on the Overview of exactly two clients (20 reports
+Dec 29–30, nobody else affected; other clients opened fine on that PC). nginx
+logged a normal `200` for every request, and a read-only rebuild of the record
+on the server had every list present. So the browser received something other
+than the JSON the server sent — the same signature as the 2026-11-17 Meshimer
+case. `ClientDetailPage` now checks the answer is a client record: if not, it
+shows "This client's details could not be loaded on this computer" with the
+status, content type and the READABLE text received (up to 800 chars, so a
+filter's block reason can be read off a screenshot) and a Try again button.
+List fields are defaulted to `[]` and any failure other than 404 is explained
+instead of reading "Client not found".
+
+**Calendar refresh on returning to the tab is back** (same day). The effect now
+sits AFTER `softRefresh` (declaring it above was the 2026-12-10 "G" crash; the
+server copy had it removed by hand) and runs at most once a minute, because
+`GET /api/appointments` is ~1.7 MB.
+
 ### Client lists sort A–Z in JS, not in the database (2026-11-30)
 
 Reported with the above as "it is not in alphabetical order". The database

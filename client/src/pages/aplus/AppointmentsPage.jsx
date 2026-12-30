@@ -1797,18 +1797,6 @@ export default function AppointmentsPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Refresh appointments when the page becomes visible (tab switch, etc)
-  // This ensures client names are always current
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        softRefresh();
-      }
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, []);
 
   /* ── Navigation ── */
   function navigate(dir) {
@@ -1861,6 +1849,21 @@ export default function AppointmentsPage() {
       setAppointments(r.data ?? []);
     } catch {}
   }, []);
+
+  // Coming back to this tab reloads the calendar, so a client renamed elsewhere
+  // shows the new name. Declared AFTER softRefresh: referencing it above its
+  // definition is what crashed the page on 2026-12-10 ("Cannot access 'G'").
+  // At most once a minute — the appointment list is large.
+  useEffect(() => {
+    let last = Date.now();
+    const onVisible = () => {
+      if (document.hidden || Date.now() - last < 60000) return;
+      last = Date.now();
+      softRefresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [softRefresh]);
 
   /* ── After save: accept the optimistic appointment, add it, then soft-refresh ── */
   const handleSaved = useCallback((optimisticAppt) => {
