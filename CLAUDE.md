@@ -1992,6 +1992,10 @@ status, content type and the READABLE text received (up to 800 chars, so a
 filter's block reason can be read off a screenshot) and a Try again button.
 List fields are defaulted to `[]` and any failure other than 404 is explained
 instead of reading "Client not found".
+**Confirmed the same evening**: the new message showed `200, text/html` "Meshimer -
+Access Restricted … Block Reason: You may request access to this site" (the
+filter runs on the PC itself: it reports IP 127.0.0.1). Not a Scheduling bug;
+the fix is to allow the site in Meshimer, answers included.
 
 **Calendar refresh on returning to the tab is back** (same day). The effect now
 sits AFTER `softRefresh` (declaring it above was the 2026-12-10 "G" crash; the
