@@ -129,7 +129,7 @@ function isHeadingRow(tr: HTMLTableRowElement): boolean {
 
 /** Sub-headings that belong to the category group above them, not to a new one. */
 function isSubHeadingRow(tr: HTMLTableRowElement): boolean {
-  return isHeadingRow(tr) && /^new\s+goals/i.test(tr.textContent?.trim() ?? "");
+  return isHeadingRow(tr) && /^(new\s+goals|goals\s+in\s+treatment)/i.test(tr.textContent?.trim() ?? "");
 }
 
 function headersOf(table: HTMLTableElement): string[] {
@@ -179,7 +179,8 @@ function buildTableHtml(kind: GoalTableKind, row: GoalRow): string {
  * When the table groups rows under category banners, the row is filed at the
  * end of the matching group rather than at the bottom of the table — a goal
  * dropped below the wrong heading reads as belonging to the wrong domain.
- * "NEW GOALS – …" banners are treated as part of the group above them.
+ * "NEW GOALS – …" and "GOALS IN TREATMENT – …" banners are treated as part
+ * of the group above them.
  * With no table present, one is created with this section's standard columns.
  */
 export function insertGoalRow(html: string, kind: GoalTableKind, row: GoalRow): string {

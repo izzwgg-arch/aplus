@@ -22,6 +22,11 @@ export type AssessmentType = "initial" | "reassessment";
 export interface TrialStats {
   correct: number;
   total: number;
+  /** The goal's FIRST recorded session (its measured baseline), when it has data.
+   *  `firstSessionAt` is the clinic day at noon UTC, so formatDate() is safe on it. */
+  firstSessionAt?: Date;
+  firstCorrect?: number;
+  firstTotal?: number;
 }
 
 export interface ReportClient {
@@ -401,6 +406,39 @@ export function baselineLevelLabel(baseline: string | null | undefined): string 
   if (!text) return "Low";
   if (/\bwill\b/i.test(text) && text.length > 25) return "Low";
   return escapeHtml(text);
+}
+
+/** True when `Target.baseline` holds a real level ("20%", "Low", "2/10 steps"),
+ *  not an empty field or an operational definition stored there. */
+function hasEnteredBaseline(baseline: string | null | undefined): boolean {
+  const text = (baseline ?? "").trim();
+  return !!text && !(/\bwill\b/i.test(text) && text.length > 25);
+}
+
+/**
+ * Baseline for the goals chart. A level somebody typed always wins. Otherwise,
+ * for a goal with data, the baseline IS its first recorded session's accuracy
+ * (that is what a baseline measures), e.g. "20% (Mar 3, 2026)". With neither,
+ * the chart's default "Low". Every number comes from stored trials.
+ */
+export function chartBaselineLabel(
+  baseline: string | null | undefined,
+  stats: TrialStats | undefined,
+): string {
+  if (hasEnteredBaseline(baseline)) return baselineLevelLabel(baseline);
+  if (stats?.firstTotal && stats.firstSessionAt) {
+    const pct = Math.round(((stats.firstCorrect ?? 0) / stats.firstTotal) * 100);
+    return `${pct}% (${escapeHtml(formatDate(stats.firstSessionAt))})`;
+  }
+  return "Low";
+}
+
+/** Start Date for the goals chart: the opened date when one was set, else the
+ *  goal's first recorded session (treatment demonstrably began then), else TBD. */
+function chartStartDate(t: ReportTarget, stats: TrialStats | undefined): string {
+  const opened = getTargetStartDate(t);
+  if (opened !== "TBD") return opened;
+  return stats?.firstSessionAt ? formatDate(stats.firstSessionAt) : "TBD";
 }
 
 // ── HTML builders ─────────────────────────────────────────────────────────────
@@ -926,11 +964,13 @@ export function buildMasteredGoalsHtml(
 /**
  * Goals and Objectives for skill acquisition — the classic 5-column chart
  * generated from BT-entered targets, grouped by the fixed categories with
- * "NEW GOALS – To Be Mastered by <service period end>" header rows.
+ * a "GOALS IN TREATMENT – Carried Over" block (goals already worked on) and a
+ * "NEW GOALS – To Be Mastered by <service period end>" block (not yet started).
  *
- * Start Date = masteryRule.openedDate or TBD; Baseline = target.baseline or
- * "Low"; Current level = recent-trial percentage (blank on initial assessment
- * — no data has been collected yet).
+ * Start Date = masteryRule.openedDate, else the first recorded session, else
+ * TBD; Baseline = a level typed into target.baseline, else the first recorded
+ * session's accuracy, else "Low"; Current level = recent-trial percentage
+ * (naturally blank on a true initial assessment — no data yet).
  */
 export function buildCurrentGoalsHtml(
   allGoals: ReportParentGoal[],
@@ -965,38 +1005,56 @@ export function buildCurrentGoalsHtml(
 
   const grouped = groupByFixedCategory(activeGoals, programMap);
   const rows: string[] = [];
+  const row = (goalTitle: string, t: ReportTarget) => {
+    const stats = trialStats.get(t.id);
+    // Data-driven, not type-driven: a true initial assessment has no trials
+    // yet, so the cell is naturally blank — but an "initial" template
+    // regenerated months into treatment must show the real percentages
+    // rather than wiping them (reported 2026-11-02).
+    const currentLevel = computeCurrentLevel(t.id, trialStats);
+    return (
+      `<tr>` +
+      `<td>${goalText(goalTitle, firstName)}</td>` +
+      `<td>${goalText(t.definition, firstName)}</td>` +
+      `<td>${escapeHtml(chartStartDate(t, stats))}</td>` +
+      `<td>${chartBaselineLabel(t.baseline, stats)}</td>` +
+      `<td>${currentLevel === "—" ? "" : currentLevel}</td>` +
+      `</tr>`
+    );
+  };
+  const banner = (text: string) =>
+    `<tr><td colspan="5" style="text-align:center"><strong>${text}</strong></td></tr>`;
 
   for (const cat of grouped) {
-    // targets still in treatment (not mastered — mastered live in their own table)
-    const catRows: string[] = [];
+    // Mastered goals live in their own table. A goal already in treatment
+    // (phase ACQUISITION / BASELINE / MAINTENANCE / GENERALIZATION, or any
+    // goal with trial data) is a CONTINUING goal: it carries over with its
+    // progress and is never filed under "NEW GOALS" — on a reassessment that
+    // read as if months of treatment had not happened (reported 2026-12-30).
+    const continuing: string[] = [];
+    const fresh: string[] = [];
     for (const g of cat.goals) {
       for (const t of g.targets) {
         if (t.phase === "MASTERED") continue;
-        const startDate    = getTargetStartDate(t);
-        const baseline     = baselineLevelLabel(t.baseline);
-        // Data-driven, not type-driven: a true initial assessment has no
-        // trials yet, so the cell is naturally blank — but an "initial"
-        // template regenerated months into treatment must show the real
-        // percentages rather than wiping them (reported 2026-11-02).
-        const currentLevel = computeCurrentLevel(t.id, trialStats);
-        catRows.push(
-          `<tr>` +
-          `<td>${goalText(g.title, firstName)}</td>` +
-          `<td>${goalText(t.definition, firstName)}</td>` +
-          `<td>${escapeHtml(startDate)}</td>` +
-          `<td>${baseline}</td>` +
-          `<td>${currentLevel === "—" ? "" : currentLevel}</td>` +
-          `</tr>`,
-        );
+        const hasData = (trialStats.get(t.id)?.total ?? 0) > 0;
+        (t.phase === "NEW" && !hasData ? fresh : continuing).push(row(g.title, t));
       }
     }
-    if (catRows.length === 0) continue;
+    if (continuing.length === 0 && fresh.length === 0) continue;
 
-    rows.push(
-      `<tr><td colspan="5" style="text-align:center"><strong>${escapeHtml(cat.tableLabel)}</strong></td></tr>`,
-      `<tr><td colspan="5" style="text-align:center"><strong>NEW GOALS &ndash; To Be Mastered by ${escapeHtml(masteredByLabel(servicePeriodEnd))}</strong></td></tr>`,
-      ...catRows,
-    );
+    rows.push(banner(escapeHtml(cat.tableLabel)));
+    if (continuing.length > 0) {
+      rows.push(
+        banner(`GOALS IN TREATMENT &ndash; Carried Over, To Be Mastered by ${escapeHtml(masteredByLabel(servicePeriodEnd))}`),
+        ...continuing,
+      );
+    }
+    if (fresh.length > 0) {
+      rows.push(
+        banner(`NEW GOALS &ndash; To Be Mastered by ${escapeHtml(masteredByLabel(servicePeriodEnd))}`),
+        ...fresh,
+      );
+    }
   }
 
   if (rows.length === 0) {

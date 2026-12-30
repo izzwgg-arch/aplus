@@ -430,6 +430,31 @@ the modal also stopped putting the operational definition in the Baseline
 cell — same goal-sentence heuristic as `baselineLevelLabel`). The mastered
 table's empty SKELETON rows stay blank — they carry no goal at all.
 
+## Tracker reassessment goal chart shows progress, not "NEW" (2026-12-30)
+
+Reported as "on the reassessment the goals come up as new, not where they are
+up to and the baseline". Three causes in `buildCurrentGoalsHtml`:
+
+- **Every unmastered goal sat under one "NEW GOALS – To Be Mastered by …"
+  banner**, including goals months into treatment. Each category now has a
+  **"GOALS IN TREATMENT – Carried Over, To Be Mastered by …"** block (phase
+  other than NEW, or any goal with trial data) and a "NEW GOALS" block only
+  for goals not yet started. `reportGoalTables.ts` treats both banners as
+  sub-headings of the category, so "Add goal" still files rows correctly.
+- **Baseline was always "Low"**: 512 of 514 live goals have no baseline typed
+  in. `chartBaselineLabel()` keeps a typed level; otherwise a goal with data
+  shows its FIRST recorded session's accuracy and date ("25% (04/21/2026)");
+  otherwise "Low". The first session comes from one grouped SQL query in
+  `loadClientGenerationData()` (`TrialStats.firstSessionAt/firstCorrect/
+  firstTotal`, SKIP excluded, clinic day at noon UTC). If that query fails the
+  report still generates with the old fallbacks.
+- **Start Date** = `masteryRule.openedDate`, else the first recorded session,
+  else TBD (`chartStartDate()`); only ~40% of goals have an opened date.
+
+Reports are snapshots: an existing reassessment shows this after "Update from
+data" in the report editor (which overwrites edits in builder sections, after
+a confirm) or when a new report is generated.
+
 ## Tracker assessment hours section shows CPT codes (2026-12-08)
 
 The treatment-hours section of a generated assessment

@@ -9,6 +9,7 @@
 
 import { prisma } from "./db";
 import { formatDate } from "./sanitizeHtml";
+import { clinicServiceDate } from "./clinicTime";
 import {
   detectSectionType,
   buildProviderInfoHtml,
@@ -123,7 +124,40 @@ export async function loadClientGenerationData(clientId: string): Promise<Client
     ]);
     const recent = toStatsMap(recentGroups);
     for (const [targetId, s] of toStatsMap(allTimeGroups)) {
-      trialStats.set(targetId, recent.get(targetId) ?? s);
+      trialStats.set(targetId, { ...(recent.get(targetId) ?? s) });
+    }
+
+    // Each goal's FIRST recorded session = its measured baseline (and the day
+    // treatment on it began). One query, grouped in SQL — never a row fetch.
+    try {
+      const firsts = await prisma.$queryRaw<
+        { targetId: string; startedAt: Date; total: bigint; correct: bigint }[]
+      >`
+        WITH first AS (
+          SELECT DISTINCT ON (t."targetId") t."targetId", t."sessionId", s."startedAt"
+          FROM "Trial" t JOIN "Session" s ON s.id = t."sessionId"
+          WHERE t."deletedAt" IS NULL AND s."deletedAt" IS NULL
+            AND t."targetId" = ANY(${allTargetIds})
+            AND upper(t.result) <> 'SKIP'
+          ORDER BY t."targetId", s."startedAt" ASC
+        )
+        SELECT f."targetId", f."startedAt",
+               COUNT(*) AS total,
+               SUM(CASE WHEN upper(tr.result) IN ('CORRECT','INDEPENDENT') THEN 1 ELSE 0 END) AS correct
+        FROM first f
+        JOIN "Trial" tr ON tr."sessionId" = f."sessionId" AND tr."targetId" = f."targetId"
+        WHERE tr."deletedAt" IS NULL AND upper(tr.result) <> 'SKIP'
+        GROUP BY f."targetId", f."startedAt"`;
+      for (const f of firsts) {
+        const s = trialStats.get(f.targetId);
+        if (!s) continue;
+        s.firstSessionAt = clinicServiceDate(new Date(f.startedAt));
+        s.firstTotal = Number(f.total);
+        s.firstCorrect = Number(f.correct);
+      }
+    } catch (err) {
+      // Baselines fall back to "Low" / TBD; the report still generates.
+      console.error("[report] first-session baseline query failed", err);
     }
   }
 
