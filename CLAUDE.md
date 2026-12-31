@@ -3070,7 +3070,7 @@ had no suggestions at all.
 - Verified on a throwaway PGlite DB with made-up children. The live goals were
   NOT read while building this, so odd real wordings may need a tweak.
 
-## Tracker Authorization requests — email insurers, read ONLY their replies (built 2026-12-31, NOT DEPLOYED)
+## Tracker Authorization requests — email insurers, read ONLY their replies (live 2026-12-31)
 
 Asked as "an employee should send authorization requests from my email without
 seeing all the incoming emails". Sidebar -> **Auth Requests**
@@ -3106,10 +3106,12 @@ seeing all the incoming emails". Sidebar -> **Auth Requests**
   `src/app/api/authorization-requests/**`. `imapflow` is pinned exactly and in
   `serverExternalPackages`. `proxyClientMaxBodySize: "17mb"` in
   `next.config.ts` is needed: Next cuts bodies at 10 MB when a middleware exists.
-- **To deploy:** migration `20261231000000_authorization_requests` (idempotent)
-  BEFORE the build, per Rule 5. Check nginx `client_max_body_size` is at least
-  17m and that `ENCRYPTION_KEY` is set. **Do not run `seedPermissions`** for
-  this; it is not needed and would reset role permissions.
+- **Deployed 2026-12-31** (`868e537`, user-approved), migration
+  `20261231000000_authorization_requests` through `prisma migrate deploy`.
+  Backup (database dump, `.next`, commit):
+  `/root/deploy-backups/20261231_171116_authrequests/`. No mailbox connected,
+  no insurer listed and nobody switched on at deploy time. **Do not run
+  `seedPermissions`** for this; it would reset role permissions.
 - **Verified** with made-up data only: throwaway PGlite DB (migration twice =
   schema), a pretend SMTP/IMAP server over TLS (`AUTH_MAIL_SMTP` /
   `AUTH_MAIL_IMAP` = `host:port` point the app at one), 21 checks on the
