@@ -3070,6 +3070,52 @@ had no suggestions at all.
 - Verified on a throwaway PGlite DB with made-up children. The live goals were
   NOT read while building this, so odd real wordings may need a tweak.
 
+## Tracker Authorization requests — email insurers, read ONLY their replies (built 2026-12-31, NOT DEPLOYED)
+
+Asked as "an employee should send authorization requests from my email without
+seeing all the incoming emails". Sidebar -> **Auth Requests**
+(`/authorization-requests`), a **Send request** button on Authorizations, and
+"Requests sent to insurance" on each child's Authorizations tab.
+
+- **Who:** admins, plus anyone with the per-person staff switch "Can send
+  authorization requests" (`User.authorizationRequestsAccess` ->
+  `AUTH_REQUESTS_KEY`, not in the role catalog). Only for clients that person
+  can already see, so an RBT-role employee must be ASSIGNED the children.
+  Mailbox, insurer list and the review list: ADMIN role only.
+- **Sending:** one connected Google mailbox (SMTP + IMAP, app password
+  encrypted with `ENCRYPTION_KEY`, never returned). Separate from Settings ->
+  Email Integration, which sends invitations. The recipient is always taken
+  from the admin's insurer list. Each email is recorded before it is sent, and
+  `sendKey` is unique so a double click cannot send twice. Status `SENDING`
+  that stays = the connection dropped, it may have gone out.
+- **HIPAA lock:** nothing goes to an insurer until an admin ticks that the BAA
+  was accepted; changing the address clears it; gmail.com is refused.
+- **Which emails are shown** (`requestForEmail()` in `src/lib/authRequests.ts`,
+  tested): sent to the request's own address `name+auth<token>@domain`, or
+  In-Reply-To / References one of our sent Message-IDs. For all other mail only
+  HEADERS are looked at and nothing is stored. Exception: an unrelated email
+  from a LISTED insurer keeps sender, subject and date in `AuthMailReview`, for
+  an admin to add to a request or leave out. **Do not widen this**: the mailbox
+  is the owner's ordinary inbox.
+- Reading is read-only (nothing gets marked as read), looks in All Mail (not
+  Spam), starts at the moment of connecting, and runs when someone has the page
+  open, at most once a minute. There is no background job.
+- **Files:** only NAMES are stored. Received files are read from the mailbox
+  when opened; PDF, Word and pictures only. HTML emails are shown as text.
+- Code: `src/lib/authMail.ts`, `authRequestApi.ts`,
+  `src/app/api/authorization-requests/**`. `imapflow` is pinned exactly and in
+  `serverExternalPackages`. `proxyClientMaxBodySize: "17mb"` in
+  `next.config.ts` is needed: Next cuts bodies at 10 MB when a middleware exists.
+- **To deploy:** migration `20261231000000_authorization_requests` (idempotent)
+  BEFORE the build, per Rule 5. Check nginx `client_max_body_size` is at least
+  17m and that `ENCRYPTION_KEY` is set. **Do not run `seedPermissions`** for
+  this; it is not needed and would reset role permissions.
+- **Verified** with made-up data only: throwaway PGlite DB (migration twice =
+  schema), a pretend SMTP/IMAP server over TLS (`AUTH_MAIL_SMTP` /
+  `AUTH_MAIL_IMAP` = `host:port` point the app at one), 21 checks on the
+  production build plus the screens. **Never tried against real Gmail**: test
+  that plus-addresses arrive and replies show, first with your own addresses.
+
 ## Rule 5: Deploy (step 3 of the Rule 0 end-of-task sequence)
 
 ### Smart Steps ABA Tracker (git-based, re-wired 2026-08-13)

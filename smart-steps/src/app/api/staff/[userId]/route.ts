@@ -94,7 +94,7 @@ export async function PATCH(req: Request, { params }: Params) {
 
   try {
     const body = await req.json();
-    const { name, email, role, displayRole, phone, credentials, isActive, appRoleId, password, removeLocalLogin, sendNotice, authorizationsAccess } = body;
+    const { name, email, role, displayRole, phone, credentials, isActive, appRoleId, password, removeLocalLogin, sendNotice, authorizationsAccess, authorizationRequestsAccess } = body;
 
     const data: Record<string, unknown> = {};
 
@@ -207,6 +207,15 @@ export async function PATCH(req: Request, { params }: Params) {
       data.authorizationsAccess = authorizationsAccess;
     }
 
+    if (authorizationRequestsAccess !== undefined) {
+      if (typeof authorizationRequestsAccess !== "boolean") {
+        return NextResponse.json({ error: "Invalid authorization requests access value" }, { status: 400 });
+      }
+      const accessDenied = await requirePermissionResponse(user.id, "smartsteps.staff.manage_roles");
+      if (accessDenied) return accessDenied;
+      data.authorizationRequestsAccess = authorizationRequestsAccess;
+    }
+
     if (Object.keys(data).length === 0) {
       return NextResponse.json({ error: "No fields to update" }, { status: 400 });
     }
@@ -218,7 +227,7 @@ export async function PATCH(req: Request, { params }: Params) {
         id: true, name: true, email: true, role: true, displayRole: true,
         phone: true, credentials: true, isActive: true, createdAt: true,
         appRoleId: true, appRole: { select: { id: true, key: true, name: true } },
-        passwordHash: true, authorizationsAccess: true,
+        passwordHash: true, authorizationsAccess: true, authorizationRequestsAccess: true,
       },
     });
 
@@ -226,6 +235,13 @@ export async function PATCH(req: Request, { params }: Params) {
       invalidateUserCache(userId);
       await auditLog(user.id, "USER_AUTHORIZATIONS_ACCESS", "User", userId, {
         authorizationsAccess: updated.authorizationsAccess,
+      });
+    }
+
+    if (authorizationRequestsAccess !== undefined) {
+      invalidateUserCache(userId);
+      await auditLog(user.id, "USER_AUTHORIZATION_REQUESTS_ACCESS", "User", userId, {
+        authorizationRequestsAccess: updated.authorizationRequestsAccess,
       });
     }
 

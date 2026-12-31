@@ -4,9 +4,9 @@ import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, FileSpreadsheet, Link2, Plus, Search, ShieldCheck, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, FileSpreadsheet, Link2, Plus, Search, Send, ShieldCheck, Upload, X } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
-import { AUTHORIZATIONS_EDIT_KEYS, AUTHORIZATIONS_VIEW_KEYS, EDIT_PERMISSION, VIEW_PERMISSION } from "@/lib/authorizationAccess";
+import { AUTH_REQUESTS_KEY, AUTHORIZATIONS_EDIT_KEYS, AUTHORIZATIONS_VIEW_KEYS, EDIT_PERMISSION, VIEW_PERMISSION } from "@/lib/authorizationAccess";
 import { clinicDayKey } from "@/lib/clinicTime";
 import {
   dateOnlyToStored,
@@ -256,6 +256,7 @@ export default function AuthorizationsPage() {
   // Linking children to the timesheet app is clinic-wide setup: by role only.
   const canViewLinks = canAny([VIEW_PERMISSION]);
   const canEditLinks = canAny([EDIT_PERMISSION]);
+  const canSendRequests = canAny([AUTH_REQUESTS_KEY]);
 
   const [search, setSearch] = useState("");
   const [code, setCode] = useState("");
@@ -396,8 +397,17 @@ export default function AuthorizationsPage() {
             from the timesheet app automatically.
           </p>
         </div>
-        {canEdit && !adding && (
+        {(canEdit || canSendRequests) && !adding && (
           <div className="flex flex-wrap gap-2">
+            {canSendRequests && (
+              <Link
+                href="/authorization-requests?new=1"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--glass-border)] px-3.5 py-2 text-sm font-medium text-[var(--foreground)] hover:border-[var(--accent-cyan)]"
+              >
+                <Send className="h-4 w-4" /> Send request
+              </Link>
+            )}
+            {canEdit && (<>
             <a
               href={INSURANCE_PAYMENTS_URL}
               target="_blank"
@@ -414,6 +424,7 @@ export default function AuthorizationsPage() {
             >
               <Plus className="h-4 w-4" /> Add authorization
             </button>
+            </>)}
           </div>
         )}
       </div>

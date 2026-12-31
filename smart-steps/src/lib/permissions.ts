@@ -9,7 +9,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { scopedKeyPair } from "@/lib/permissionKeys";
-import { AUTHORIZATIONS_PERSONAL_KEY } from "@/lib/authorizationAccess";
+import { AUTH_REQUESTS_KEY, AUTHORIZATIONS_PERSONAL_KEY } from "@/lib/authorizationAccess";
 import { auditLog } from "@/lib/auditLogger";
 
 const CACHE_TTL_MS = 5000;
@@ -29,6 +29,7 @@ async function loadUserPermissions(userId: string): Promise<{ keys: Set<string>;
     where: { id: userId },
     select: {
       authorizationsAccess: true,
+      authorizationRequestsAccess: true,
       appRole: {
         select: {
           key: true,
@@ -42,8 +43,9 @@ async function loadUserPermissions(userId: string): Promise<{ keys: Set<string>;
   if (!user?.appRole || !user.appRole.isActive) return { keys: new Set(), roleKey: null };
 
   const keys = new Set(user.appRole.permissions.map((rp) => rp.permission.key));
-  // The one permission given to a person rather than to their role.
+  // The permissions given to a person rather than to their role.
   if (user.authorizationsAccess) keys.add(AUTHORIZATIONS_PERSONAL_KEY);
+  if (user.authorizationRequestsAccess || user.appRole.key === "ADMIN") keys.add(AUTH_REQUESTS_KEY);
   return { keys, roleKey: user.appRole.key };
 }
 

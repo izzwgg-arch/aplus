@@ -95,6 +95,9 @@ model User {
   // Per-person switch (staff form): may view and change insurance
   // authorizations of their ASSIGNED clients, whatever their role.
   authorizationsAccess Boolean              @default(false)
+  // Per-person switch (staff form): may send authorization requests to
+  // insurers and read the replies, for the clients they can already see.
+  authorizationRequestsAccess Boolean              @default(false)
   // The person's OWN choice (set by them, beside "Generate BT Note"): after
   // generating a session note, open it right away (true) or stay on the
   // Sessions tab and add observations later (false).
@@ -209,6 +212,7 @@ model Client {
   authorizations    ClientAuthorization[]
   // Child's id in the Management platform's timesheets. NULL = match by name, "NONE" = never link.
   timesheetClientId String?
+  authRequests        AuthRequest[]
 }
 
 model ClientAssignment {
@@ -850,4 +854,108 @@ model OrganizationSettings {
   smtpPort         Int?    @default(465)
   smtpSecure       Boolean @default(true)
   smtpPasswordEnc  String?
+}
+
+// ─── Authorization requests by email ─────────────────────────────────────────
+// Requests go out from ONE connected mailbox. Every request has a secret token
+// and its own reply address (name+auth<token>@domain). Only emails that belong
+// to a request are ever stored here; see src/lib/authMail.ts.
+
+model AuthMailSettings {
+  id               String    @id @default("singleton")
+  address          String?
+  senderName       String?
+  passwordEnc      String? // Google app password, encrypted (crypto.ts); never returned
+  enabled          Boolean   @default(false)
+  baaConfirmedAt   DateTime? // nothing can be sent to an insurer until this is set
+  baaConfirmedById String?
+  mailbox          String? // IMAP folder being read, and how far
+  uidValidity      String?
+  lastUid          Int       @default(0)
+  lastSyncAt       DateTime?
+  lastSyncError    String?
+  updatedAt        DateTime  @updatedAt
+}
+
+model AuthInsurer {
+  id        String        @id @default(cuid())
+  name      String
+  email     String
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  requests  AuthRequest[]
+}
+
+model AuthRequest {
+  id           String               @id @default(cuid())
+  token        String               @unique
+  clientId     String
+  insurerId    String?
+  insurerName  String // as they were when sent
+  insurerEmail String
+  subject      String
+  createdById  String
+  createdAt    DateTime             @default(now())
+  client       Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  insurer      AuthInsurer?         @relation(fields: [insurerId], references: [id], onDelete: SetNull)
+  messages     AuthRequestMessage[]
+
+  @@index([clientId])
+}
+
+model AuthRequestMessage {
+  id          String            @id @default(cuid())
+  requestId   String
+  direction   String // OUT | IN
+  status      String // OUT: SENDING | SENT | FAILED; IN: RECEIVED
+  sendKey     String?           @unique // made by the browser, so a double click cannot send twice
+  messageId   String?
+  fromAddress String
+  toAddress   String
+  subject     String
+  text        String
+  knownSender Boolean           @default(true) // IN: the address belongs to the insurer
+  uid         Int? // IN: where the email is in the mailbox
+  uidValidity String?
+  sentById    String?
+  sentAt      DateTime
+  seenAt      DateTime? // IN: first opened in the Tracker
+  createdAt   DateTime          @default(now())
+  request     AuthRequest       @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  files       AuthRequestFile[]
+
+  @@unique([requestId, messageId])
+  @@index([messageId])
+}
+
+// File NAMES only. Received files are read from the mailbox when opened.
+model AuthRequestFile {
+  id          String             @id @default(cuid())
+  messageId   String
+  filename    String
+  contentType String
+  size        Int
+  part        String? // IN: MIME part number
+  message     AuthRequestMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+}
+
+// An email from a listed insurer that is not a reply to a request. Only an
+// admin sees these, and decides whether one belongs to a request.
+model AuthMailReview {
+  id          String    @id @default(cuid())
+  messageId   String    @unique
+  uid         Int
+  uidValidity String
+  fromAddress String
+  subject     String
+  receivedAt  DateTime
+  status      String    @default("PENDING") // PENDING | ADDED | DISMISSED
+  decidedById String?
+  decidedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status])
 }

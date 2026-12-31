@@ -14,5 +14,13 @@ export const VIEW_PERMISSION = "smartsteps.clients.view.all";
 export const EDIT_PERMISSION = "smartsteps.clients.edit.all";
 export const AUTHORIZATIONS_PERSONAL_KEY = "smartsteps.authorizations.edit.assigned";
 
+/**
+ * Sending authorization requests by email and reading their replies
+ * (/authorization-requests). Admins, plus whoever has the
+ * `User.authorizationRequestsAccess` switch on the staff form. Like the key
+ * above it is not in the role catalog, so no whole role can be given it.
+ */
+export const AUTH_REQUESTS_KEY = "smartsteps.authorization_requests.use";
+
 export const AUTHORIZATIONS_VIEW_KEYS = [VIEW_PERMISSION, AUTHORIZATIONS_PERSONAL_KEY];
 export const AUTHORIZATIONS_EDIT_KEYS = [EDIT_PERMISSION, AUTHORIZATIONS_PERSONAL_KEY];

@@ -33,6 +33,7 @@ type StaffMember = {
   hasLocalLogin: boolean;
   /** Personal switch: may edit authorizations of their assigned clients. */
   authorizationsAccess: boolean;
+  authorizationRequestsAccess: boolean;
   appRole:       { id: string; key: string; name: string } | null;
   assignedClients: AssignedClient[];
 };
@@ -88,6 +89,7 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
   const [credentials, setCredentials] = useState(member?.credentials ?? "");
   const [isActive,    setIsActive]    = useState(member?.isActive    ?? true);
   const [authAccess,  setAuthAccess]  = useState(member?.authorizationsAccess ?? false);
+  const [reqAccess,   setReqAccess]   = useState(member?.authorizationRequestsAccess ?? false);
   const [saving,      setSaving]      = useState(false);
   const [error,       setError]       = useState<string | null>(null);
   const [info,        setInfo]        = useState<string | null>(null);
@@ -155,6 +157,7 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
         credentials: credentials || null,
         ...(isEdit ? { isActive } : {}),
         ...(isEdit && authAccess !== member!.authorizationsAccess ? { authorizationsAccess: authAccess } : {}),
+        ...(isEdit && reqAccess !== member!.authorizationRequestsAccess ? { authorizationRequestsAccess: reqAccess } : {}),
         ...(isInvite ? { loginMethod: "invite" } : {}),
         ...(!isEdit && isRecordOnly ? { loginMethod: "none" } : {}),
         ...(wantsNewPassword ? { password } : {}),
@@ -460,6 +463,36 @@ function StaffEditorModal({ member, onClose, onSaved }: EditorProps) {
                 <span
                   className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
                     authAccess ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          )}
+
+          {/* Authorization requests by email, for this one person (edit only) */}
+          {isEdit && member?.appRole?.key !== "ADMIN" && (
+            <div className="flex items-center gap-3 rounded-xl border border-[var(--glass-border)] px-4 py-3">
+              <div className="flex-1">
+                <p className="text-sm font-medium text-[var(--foreground)]">Can send authorization requests</p>
+                <p className="text-xs text-zinc-500">
+                  {reqAccess
+                    ? "On — can email requests to insurers and read their replies, for the clients they can see"
+                    : "Off — cannot send requests or see replies. Turning this on affects only this person"}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={reqAccess}
+                onClick={() => setReqAccess((v) => !v)}
+                className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors focus:outline-none ${
+                  reqAccess ? "bg-emerald-500/70" : "bg-zinc-700"
+                }`}
+                aria-label="Can send authorization requests"
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    reqAccess ? "translate-x-5" : "translate-x-0"
                   }`}
                 />
               </button>
@@ -849,6 +882,15 @@ function StaffCard({
                 className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-500"
               >
                 Edits authorizations
+              </span>
+            )}
+
+            {member.authorizationRequestsAccess && (
+              <span
+                title="Can email authorization requests and read the replies"
+                className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-500"
+              >
+                Sends auth requests
               </span>
             )}
 

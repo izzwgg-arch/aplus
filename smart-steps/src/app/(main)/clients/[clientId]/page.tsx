@@ -25,6 +25,7 @@ import { SessionNotesTab } from "./_components/SessionNotesTab";
 import { SessionsTab } from "./_components/SessionsTab";
 import { ParentTrainingGoalsTab } from "./_components/ParentTrainingGoalsTab";
 import { AuthorizationsTab } from "./_components/AuthorizationsTab";
+import { ClientRequests } from "../../authorization-requests/_components/ClientRequests";
 import { usePermissions } from "@/hooks/usePermissions";
 import { AUTHORIZATIONS_EDIT_KEYS, AUTHORIZATIONS_VIEW_KEYS } from "@/lib/authorizationAccess";
 import { formatMinutesAsHours } from "@/lib/formatDuration";
@@ -763,7 +764,10 @@ function ClientHubInner() {
           {activeTab === "authorizations" && (
             <TabErrorBoundary label="Authorizations">
               {canViewAuthorizations ? (
-                <AuthorizationsTab clientId={clientId} canEdit={canEditAuthorizations} clientName={client.name} />
+                <div className="space-y-6">
+                  <AuthorizationsTab clientId={clientId} canEdit={canEditAuthorizations} clientName={client.name} />
+                  <ClientRequests clientId={clientId} />
+                </div>
               ) : (
                 <div className="glass-card p-8 text-center text-sm text-zinc-500">
                   You don&apos;t have access to this client&apos;s authorizations.

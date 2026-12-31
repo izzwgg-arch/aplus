@@ -8,14 +8,14 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard, Users, FileBarChart, Settings, Wifi, WifiOff,
   RefreshCw, ClipboardList, Target, ChevronDown, Plus, Zap, Menu, X,
-  ArrowLeft, UserCheck, BookOpen, AlertTriangle, ShieldCheck,
+  ArrowLeft, UserCheck, BookOpen, AlertTriangle, ShieldCheck, Mail,
 } from "lucide-react";
 
 const APLUS_CENTER_URL = "https://app.apluscenterinc.org/aplus";
 import { getPendingCount, getStuckCount, flushSyncQueue } from "@/lib/dexie";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
-import { AUTHORIZATIONS_VIEW_KEYS } from "@/lib/authorizationAccess";
+import { AUTH_REQUESTS_KEY, AUTHORIZATIONS_VIEW_KEYS } from "@/lib/authorizationAccess";
 
 /* ─── Nav config ─────────────────────────────────────────────────────────── */
 // `anyOf` — nav item is visible if the user holds at least one of these keys.
@@ -37,6 +37,7 @@ const NAV = [
   // this admin/BCBA-facing page to them).
   { href: "/assessments",          label: "Assessments",         icon: ClipboardList, anyOf: ["smartsteps.assessment_templates.view", "smartsteps.assessment_templates.manage", "smartsteps.report_templates.view", "smartsteps.report_templates.manage"] },
   { href: "/authorizations",       label: "Authorizations",      icon: ShieldCheck, anyOf: AUTHORIZATIONS_VIEW_KEYS },
+  { href: "/authorization-requests", label: "Auth Requests",     icon: Mail, anyOf: [AUTH_REQUESTS_KEY] },
   { href: "/reports",              label: "Reports",             icon: FileBarChart, anyOf: ["smartsteps.reports.view.assigned", "smartsteps.reports.view.all", "smartsteps.reports.export"] },
   { href: "/staff",                label: "Staff",               icon: UserCheck, anyOf: ["smartsteps.staff.view"] },
   { href: "/settings",             label: "Settings",            icon: Settings, anyOf: null },
